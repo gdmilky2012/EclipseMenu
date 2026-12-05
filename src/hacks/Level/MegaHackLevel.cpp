@@ -37,7 +37,7 @@ namespace eclipse::hacks::Level {
 
     class $hack(NoNewBestPopup) {
         void init() override {
-            addText("level.nonewbestpopup", "No New Best Popup", "Hides the "New Best" popup after dying.");
+            addText("level.nonewbestpopup", "No New Best Popup", "Hides the New Best popup after dying.");
             gui::MenuTab::find("tab.level")->addToggle("level.nonewbestpopup")->setDescription()->handleKeybinds();
         }
 
