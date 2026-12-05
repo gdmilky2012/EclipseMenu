@@ -122,47 +122,61 @@ namespace eclipse::hacks::Player {
             if ((fillColor.r == 1.F && fillColor.g == 1.F && fillColor.b == 1.F && fillColor.a != 1.F) || ((s_currentStreak != this) && (s_currentStreak2 != this)))
                 return CCDrawNode::drawPolygon(verts, count, fillColor, borderWidth, borderColor, alignment);
 
+            // diagnostic (once): if this line is missing in the Geode log on Android,
+            // the hook is never reached there
+            static bool s_logged = false;
+            if (!s_logged) {
+                s_logged = true;
+                geode::log::info("[Eclipse] wave trail outline hook reached (points: {})", count);
+            }
+
+            // Only the 4-point segments of the trail get an outline. Other shapes
+            // (the corners of the zigzag have 3 points or a different order) used to
+            // be read as 4 points, which drew the extra lines inside the trail.
+            if (count != 4)
+                return CCDrawNode::drawPolygon(verts, count, fillColor, borderWidth, borderColor, alignment);
+
             auto color = config::get<"player.customwavetrail.outline.color", gui::Color>(gui::Colors::BLACK);
             auto width = config::get<"player.customwavetrail.outline.stroke", double>(2.F);
 
-            this->setBlendFunc(cocos2d::CCSprite::create()->getBlendFunc());
+            this->setBlendFunc({GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA});
             this->setZOrder(-1);
+
+            // The two long edges are (0,3) and (1,2). Which one is the upper one can
+            // change from segment to segment, so decide by the real height: the lower
+            // edge is pushed down, the upper edge up, never into the trail.
+            float midA = (verts[0].y + verts[3].y) * 0.5f;
+            float midB = (verts[1].y + verts[2].y) * 0.5f;
+            int lowA = 0, lowB = 3, highA = 1, highB = 2;
+            if (midA > midB) {
+                lowA = 1; lowB = 2; highA = 0; highB = 3;
+            }
+
+            auto drawEdges = [&](float layerWidth, const cocos2d::ccColor4F& edgeColor) {
+                float offset = layerWidth + (layerWidth / count);
+                CCPoint lowP1 = verts[lowA];
+                CCPoint lowP2 = verts[lowB];
+                CCPoint highP1 = verts[highA];
+                CCPoint highP2 = verts[highB];
+                lowP1.y -= offset;
+                lowP2.y -= offset;
+                highP1.y += offset;
+                highP2.y += offset;
+                this->drawSegment(lowP1, lowP2, layerWidth, edgeColor);
+                this->drawSegment(highP1, highP2, layerWidth, edgeColor);
+            };
 
             const int glowLayers = config::get<"player.customwavetrail.outline.blur", int>(0);
             if (glowLayers == 0) {
-                std::vector<CCPoint> newVerts(count);
-                for (unsigned int i = 0; i < count; i++) {
-                    newVerts[i] = verts[i];
-                }
-                float offset = width + (width / count);
-                newVerts[0].y -= offset;
-                newVerts[3].y -= offset;
-                newVerts[1].y += offset;
-                newVerts[2].y += offset;
-                this->drawSegment(newVerts[0], newVerts[3], width, color);
-                this->drawSegment(newVerts[1], newVerts[2], width, color);
+                drawEdges(static_cast<float>(width), color);
                 return CCDrawNode::drawPolygon(verts, count, fillColor, borderWidth, borderColor, alignment);
             }
-            //width = width / glowLayers;
             for (int i = 0; i < glowLayers; i++) {
-                float layerWidth = width * (1.0f + (i * 0.8f));
-                float opacity = std::max({0.05f, 0.8f * (float)std::pow(0.7f, i)});
+                float layerWidth = static_cast<float>(width) * (1.0f + (i * 0.8f));
+                float opacity = std::max({0.05f, 0.8f * static_cast<float>(std::pow(0.7f, i))});
                 auto glowColor = color;
                 glowColor.a *= opacity;
-
-                std::vector<CCPoint> newVerts(count);
-                for (unsigned int j = 0; j < count; j++) {
-                    newVerts[j] = verts[j];
-                }
-
-                float offset = layerWidth + (layerWidth / count);
-                newVerts[0].y -= offset;
-                newVerts[3].y -= offset;
-                newVerts[1].y += offset;
-                newVerts[2].y += offset;
-
-                this->drawSegment(newVerts[0], newVerts[3], layerWidth, glowColor);
-                this->drawSegment(newVerts[1], newVerts[2], layerWidth, glowColor);
+                drawEdges(layerWidth, glowColor);
             }
             return CCDrawNode::drawPolygon(verts, count, fillColor, borderWidth, borderColor, alignment);
         }
