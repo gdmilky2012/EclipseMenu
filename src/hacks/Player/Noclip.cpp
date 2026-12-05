@@ -8,6 +8,8 @@
 #include <modules/hack/hack.hpp>
 #include <modules/labels/variables.hpp>
 
+#include "NoclipStats.hpp"
+
 #include <Geode/modify/GJBaseGameLayer.hpp>
 #include <Geode/modify/PlayLayer.hpp>
 
@@ -167,6 +169,7 @@ namespace eclipse::hacks::Player {
                 fields->m_tintOpacity = 0.f;
             }
             config::setTemp<int>("noclipDeaths", 0);
+            NoclipStats::deathPercents().clear();
         }
     };
 
@@ -187,6 +190,7 @@ namespace eclipse::hacks::Player {
                 if (!fields->m_deadLastFrame) {
                     auto deaths = config::getTemp<int>("noclipDeaths", 0);
                     config::setTemp<int>("noclipDeaths", deaths + 1);
+                    NoclipStats::deathPercents().push_back(pl->getCurrentPercent());
                     if (config::get<bool>("player.noclip.deathlimit.toggle", false) && deaths + 1 >= config::get<int>("player.noclip.deathlimit", 0))
                         utils::get<PlayLayer>()->destroyPlayer(m_player1, nullptr);
                 }
