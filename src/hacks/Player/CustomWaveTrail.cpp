@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <cmath>
 #include <modules/config/config.hpp>
 #include <modules/gui/color.hpp>
@@ -7,7 +8,6 @@
 
 #include <Geode/modify/PlayLayer.hpp>
 #include <Geode/modify/HardStreak.hpp>
-#include <Geode/modify/CCDrawNode.hpp>
 
 using namespace geode::prelude;
 
@@ -116,69 +116,54 @@ namespace eclipse::hacks::Player {
         }
     };
 
-    class $modify(WaveTrailStrokeHSHook, cocos2d::CCDrawNode) {
+    // The outline is drawn from HardStreak::appendQuad (the trail adds one quad per
+    // segment). It used to hook CCDrawNode::drawPolygon, which the trail does not
+    // call on every platform (Android): there the outline never appeared.
+    class $modify(WaveTrailStrokeHSHook, HardStreak) {
         ADD_HOOKS_DELEGATE("player.customwavetrail.outline")
-        bool drawPolygon(cocos2d::CCPoint *verts, unsigned int count, const cocos2d::ccColor4F &fillColor, float borderWidth, const cocos2d::ccColor4F &borderColor, cocos2d::BorderAlignment alignment) {
-            if ((fillColor.r == 1.F && fillColor.g == 1.F && fillColor.b == 1.F && fillColor.a != 1.F) || ((s_currentStreak != this) && (s_currentStreak2 != this)))
-                return CCDrawNode::drawPolygon(verts, count, fillColor, borderWidth, borderColor, alignment);
 
-            // diagnostic (once): if this line is missing in the Geode log on Android,
-            // the hook is never reached there
-            static bool s_logged = false;
-            if (!s_logged) {
-                s_logged = true;
-                geode::log::info("[Eclipse] wave trail outline hook reached (points: {})", count);
+        void appendQuad(cocos2d::CCPoint const* vertices, cocos2d::ccColor4F const& color) {
+            if ((color.r == 1.F && color.g == 1.F && color.b == 1.F && color.a != 1.F) ||
+                ((s_currentStreak != this) && (s_currentStreak2 != this))) {
+                HardStreak::appendQuad(vertices, color);
+                return;
             }
 
-            // Only the 4-point segments of the trail get an outline. Other shapes
-            // (the corners of the zigzag have 3 points or a different order) used to
-            // be read as 4 points, which drew the extra lines inside the trail.
-            if (count != 4)
-                return CCDrawNode::drawPolygon(verts, count, fillColor, borderWidth, borderColor, alignment);
-
-            auto color = config::get<"player.customwavetrail.outline.color", gui::Color>(gui::Colors::BLACK);
-            auto width = config::get<"player.customwavetrail.outline.stroke", double>(2.F);
+            auto outlineColor = config::get<"player.customwavetrail.outline.color", gui::Color>(gui::Colors::BLACK);
+            auto width = static_cast<float>(config::get<"player.customwavetrail.outline.stroke", double>(2.F));
 
             this->setBlendFunc({GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA});
             this->setZOrder(-1);
 
-            // The two long edges are (0,3) and (1,2). Which one is the upper one can
-            // change from segment to segment, so decide by the real height: the lower
-            // edge is pushed down, the upper edge up, never into the trail.
-            float midA = (verts[0].y + verts[3].y) * 0.5f;
-            float midB = (verts[1].y + verts[2].y) * 0.5f;
-            int lowA = 0, lowB = 3, highA = 1, highB = 2;
-            if (midA > midB) {
-                lowA = 1; lowB = 2; highA = 0; highB = 3;
-            }
+            // Find the two long edges by position, not by the order of the points:
+            // the two points on the left and the two on the right; the lower left
+            // is connected to the lower right, the upper left to the upper right.
+            // (Reading the order wrongly drew lines inside the trail.)
+            CCPoint pts[4] = {vertices[0], vertices[1], vertices[2], vertices[3]};
+            std::sort(pts, pts + 4, [](CCPoint const& a, CCPoint const& b) { return a.x < b.x; });
+            CCPoint leftLow = pts[0], leftHigh = pts[1], rightLow = pts[2], rightHigh = pts[3];
+            if (leftLow.y > leftHigh.y) std::swap(leftLow, leftHigh);
+            if (rightLow.y > rightHigh.y) std::swap(rightLow, rightHigh);
 
-            auto drawEdges = [&](float layerWidth, const cocos2d::ccColor4F& edgeColor) {
-                float offset = layerWidth + (layerWidth / count);
-                CCPoint lowP1 = verts[lowA];
-                CCPoint lowP2 = verts[lowB];
-                CCPoint highP1 = verts[highA];
-                CCPoint highP2 = verts[highB];
-                lowP1.y -= offset;
-                lowP2.y -= offset;
-                highP1.y += offset;
-                highP2.y += offset;
-                this->drawSegment(lowP1, lowP2, layerWidth, edgeColor);
-                this->drawSegment(highP1, highP2, layerWidth, edgeColor);
+            auto drawEdges = [&](float layerWidth, cocos2d::ccColor4F const& edgeColor) {
+                float offset = layerWidth + (layerWidth / 4.f);
+                this->drawSegment({leftLow.x, leftLow.y - offset}, {rightLow.x, rightLow.y - offset}, layerWidth, edgeColor);
+                this->drawSegment({leftHigh.x, leftHigh.y + offset}, {rightHigh.x, rightHigh.y + offset}, layerWidth, edgeColor);
             };
 
             const int glowLayers = config::get<"player.customwavetrail.outline.blur", int>(0);
             if (glowLayers == 0) {
-                drawEdges(static_cast<float>(width), color);
-                return CCDrawNode::drawPolygon(verts, count, fillColor, borderWidth, borderColor, alignment);
+                drawEdges(width, outlineColor);
+            } else {
+                for (int i = 0; i < glowLayers; i++) {
+                    float layerWidth = width * (1.0f + (i * 0.8f));
+                    float opacity = std::max({0.05f, 0.8f * static_cast<float>(std::pow(0.7f, i))});
+                    auto glowColor = outlineColor;
+                    glowColor.a *= opacity;
+                    drawEdges(layerWidth, glowColor);
+                }
             }
-            for (int i = 0; i < glowLayers; i++) {
-                float layerWidth = static_cast<float>(width) * (1.0f + (i * 0.8f));
-                float opacity = std::max({0.05f, 0.8f * static_cast<float>(std::pow(0.7f, i))});
-                auto glowColor = color;
-                glowColor.a *= opacity;
-                drawEdges(layerWidth, glowColor);
-            }
-            return CCDrawNode::drawPolygon(verts, count, fillColor, borderWidth, borderColor, alignment);
+            HardStreak::appendQuad(vertices, color);
         }
     };
 }
