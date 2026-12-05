@@ -14,7 +14,11 @@
 #include <modules/i18n/translations.hpp>
 
 #define MORE_ICONS_EVENTS
-#include <hiimjustin000.more_icons/include/MoreIcons.hpp>
+#if __has_include(<hiimjustin000.more_icons/MoreIcons.hpp>)
+    #include <hiimjustin000.more_icons/MoreIcons.hpp>
+#else
+    #include <hiimjustin000.more_icons/include/MoreIcons.hpp>
+#endif
 
 #include <Geode/modify/PauseLayer.hpp>
 #include <Geode/modify/PlayLayer.hpp>
