@@ -16,7 +16,7 @@ namespace eclipse::hacks::Level {
 
     class $hack(HidePauseButton) {
         void init() override {
-            addText("level.hidepausebutton", "Hide Pause Button", "Hides the pause button during gameplay.");
+            addText("level.hidepausebutton", "Hide Pause Button", "Hides the pause button but keeps it working when tapped.");
             gui::MenuTab::find("tab.level")->addToggle("level.hidepausebutton")->setDescription()->handleKeybinds();
         }
 
@@ -25,13 +25,38 @@ namespace eclipse::hacks::Level {
 
     REGISTER_HACK(HidePauseButton)
 
+    // Make the pause button invisible but keep it clickable (setVisible(false) would
+    // disable touches, so tapping that area would click in the level instead of pausing).
+    static void makeInvisible(cocos2d::CCNode* node) {
+        if (!node) return;
+        if (auto rgba = geode::cast::typeinfo_cast<cocos2d::CCRGBAProtocol*>(node)) rgba->setOpacity(0);
+        if (auto children = node->getChildren()) {
+            for (auto child : geode::cocos::CCArrayExt<cocos2d::CCNode*>(children)) {
+                makeInvisible(child);
+            }
+        }
+    }
+
+    static void hidePauseButtonVisual(UILayer* layer, CCMenuItemSpriteExtra* button) {
+        if (!button) return;
+        button->setVisible(true);
+        makeInvisible(button->getNormalImage());
+        makeInvisible(button->getSelectedImage());
+        makeInvisible(button->getDisabledImage());
+    }
+
     class $modify(HidePauseButtonUIHook, UILayer) {
         ADD_HOOKS_DELEGATE("level.hidepausebutton")
 
         bool init(GJBaseGameLayer* layer) {
             if (!UILayer::init(layer)) return false;
-            if (m_pauseBtn) m_pauseBtn->setVisible(false);
+            hidePauseButtonVisual(this, m_pauseBtn);
             return true;
+        }
+
+        void toggleMenuVisibility(bool visible) {
+            UILayer::toggleMenuVisibility(visible);
+            hidePauseButtonVisual(this, m_pauseBtn);
         }
     };
 
