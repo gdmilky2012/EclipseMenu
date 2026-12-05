@@ -356,8 +356,19 @@ $on_mod(Loaded) {
     );
 
     geode::listenForSettingChanges<std::string>("menu-style", [](std::string const& style) {
-        gui::Engine::get().setRenderer(
-            style == "ImGui" ? gui::RendererType::ImGui : gui::RendererType::Cocos2d
-        );
+        if (style == "ImGui") {
+            // Switching Cocos -> ImGui while the game is running leaves ImGui
+            // visible but not receiving input (Geode 6). A fresh start works,
+            // so ask for a restart instead of switching live.
+            if (gui::Engine::getRendererType() != gui::RendererType::ImGui) {
+                FLAlertLayer::create(
+                    "Eclipse",
+                    "Restart the game to apply the <cy>ImGui</c> layout.",
+                    "OK"
+                )->show();
+            }
+            return;
+        }
+        gui::Engine::get().setRenderer(gui::RendererType::Cocos2d);
     });
 }
