@@ -1,6 +1,7 @@
 #include <Geode/loader/Setting.hpp>
 #include <Geode/modify/CCScheduler.hpp>
 #include <Geode/modify/MenuLayer.hpp>
+#include <Geode/ui/OverlayManager.hpp>
 
 #include <imgui-cocos.hpp>
 #include <modules/config/config.hpp>
@@ -53,6 +54,17 @@ $on_game(TexturesLoaded) {
 }
 #endif
 
+#ifdef ECLIPSE_USE_FLOATING_BUTTON
+// Make sure the floating button is attached to the overlay (on iOS the TexturesLoaded
+// event may fire before the button exists, so it would never be added otherwise).
+static void ensureFloatingButtonAttached() {
+    auto button = gui::FloatingButton::get();
+    if (button && !button->getParent()) {
+        geode::OverlayManager::get()->addChild(button);
+    }
+}
+#endif
+
 class $modify(EclipseButtonMLHook, MenuLayer) {
     bool init() override {
         if (!MenuLayer::init()) return false;
@@ -70,6 +82,10 @@ class $modify(EclipseButtonMLHook, MenuLayer) {
         // }
         // #endif
 
+        #ifdef ECLIPSE_USE_FLOATING_BUTTON
+        if (s_isInitialized) ensureFloatingButtonAttached();
+        #endif
+
         if (s_isInitialized) return true;
 
         // Compile blur shader
@@ -81,6 +97,7 @@ class $modify(EclipseButtonMLHook, MenuLayer) {
         #ifdef ECLIPSE_USE_FLOATING_BUTTON
         // This will create the floating button and keep it across scenes
         gui::FloatingButton::get()->setCallback([]{ toggleMenu(); });
+        ensureFloatingButtonAttached();
         #endif
 
         // Register the keybind
@@ -356,19 +373,8 @@ $on_mod(Loaded) {
     );
 
     geode::listenForSettingChanges<std::string>("menu-style", [](std::string const& style) {
-        if (style == "ImGui") {
-            // Switching Cocos -> ImGui while the game is running leaves ImGui
-            // visible but not receiving input (Geode 6). A fresh start works,
-            // so ask for a restart instead of switching live.
-            if (gui::Engine::getRendererType() != gui::RendererType::ImGui) {
-                FLAlertLayer::create(
-                    "Eclipse",
-                    "Restart the game to apply the <cy>ImGui</c> layout.",
-                    "OK"
-                )->show();
-            }
-            return;
-        }
-        gui::Engine::get().setRenderer(gui::RendererType::Cocos2d);
+        gui::Engine::get().setRenderer(
+            style == "ImGui" ? gui::RendererType::ImGui : gui::RendererType::Cocos2d
+        );
     });
 }
