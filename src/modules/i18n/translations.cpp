@@ -11,6 +11,15 @@ namespace eclipse::i18n {
     Map g_fallback = {{"language-code", "null"}};
     Map g_translations = {{"language-code", "en_US"}, {"language-name", "English"}};
 
+    static Map& extraTranslations() {
+        static Map s_extra;
+        return s_extra;
+    }
+
+    void addExtra(std::string_view key, std::string_view value) {
+        extraTranslations().insert_or_assign(std::string(key), std::string(value));
+    }
+
     geode::ZStringView get(geode::ZStringView key) {
         auto it = g_translations.find(key);
         if (it != g_translations.end()) {
@@ -19,6 +28,10 @@ namespace eclipse::i18n {
         auto fallbackIt = g_fallback.find(key);
         if (fallbackIt != g_fallback.end()) {
             return fallbackIt->second;
+        }
+        auto extraIt = extraTranslations().find(key);
+        if (extraIt != extraTranslations().end()) {
+            return extraIt->second;
         }
         return key;
     }
@@ -31,6 +44,10 @@ namespace eclipse::i18n {
         auto fallbackIt = g_fallback.find(key);
         if (fallbackIt != g_fallback.end()) {
             return fallbackIt->second;
+        }
+        auto extraIt = extraTranslations().find(key);
+        if (extraIt != extraTranslations().end()) {
+            return extraIt->second;
         }
         static std::string keyStr;
         keyStr = key;

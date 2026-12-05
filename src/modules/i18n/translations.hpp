@@ -15,6 +15,9 @@ namespace eclipse::i18n {
     /// @brief Get a translation for the specified key.
     geode::ZStringView get(geode::ZStringView key);
 
+    /// @brief Register a built-in English text used when no language file has this key.
+    void addExtra(std::string_view key, std::string_view value);
+
     /// @brief Get a translation for the specified key. (std::string version)
     std::string const& get_(geode::ZStringView key);
 
