@@ -121,7 +121,7 @@ namespace eclipse::hacks::Player {
         }
 
         cocos2d::CCMenuItem* makeCell(cocos2d::CCNode* sprite, Function<void()>&& onClick, bool selected) {
-            auto button = gui::cocos::createSpriteExtra(sprite, [onClick = std::move(onClick)](auto) { onClick(); });
+            auto button = gui::cocos::createSpriteExtra(sprite, [onClick = std::move(onClick)](auto) mutable { onClick(); });
             if (selected) {
                 auto mark = cocos2d::CCSprite::createWithSpriteFrameName("GJ_completesIcon_001.png");
                 if (mark) {
