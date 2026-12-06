@@ -1,10 +1,9 @@
-// "Iconic": change your icons from the pause menu while playing a level.
-// Shows the vanilla icons and, below them, the custom icons of the More Icons mod.
-// The icons are put back to what they were when you leave the level.
+// "Iconic": change your icons and colours from the pause menu while playing a level,
+// for Player 1 and Player 2, including the custom icons of the More Icons mod.
+// Everything is put back to what it was when you leave the level.
 #include <algorithm>
-#include <random>
 #include <map>
-#include <set>
+#include <random>
 #include <string>
 
 #include <modules/config/config.hpp>
@@ -25,14 +24,31 @@
 
 #include <Geode/modify/PauseLayer.hpp>
 #include <Geode/modify/PlayLayer.hpp>
+#include <Geode/modify/PlayerObject.hpp>
 
 namespace eclipse::hacks::Player {
-    // ------------------------------------------------------------------ state
-    static std::map<IconType, int> s_originalVanilla;          // GameManager value before the first change
-    static std::map<IconType, std::string> s_originalCustom;   // More Icons active icon name before the first change
-    static std::set<IconType> s_changed;
+namespace iconic {
+    static constexpr IconType kTypes[] = {
+        IconType::Cube, IconType::Ship, IconType::Ball, IconType::Ufo, IconType::Wave,
+        IconType::Robot, IconType::Spider, IconType::Swing, IconType::Jetpack,
+    };
+
+    // ---------------------------------------------------------------- Player 1 state (restored on exit)
+    static std::map<IconType, int> s_originalVanilla;
+    static std::map<IconType, std::string> s_originalCustom;
     static bool s_colorsChanged = false;
-    static int s_origColor1 = 0, s_origColor2 = 0;
+    static int s_origColor1 = 0, s_origColor2 = 0, s_origGlowColor = 0;
+    static bool s_origGlow = false;
+
+    // ---------------------------------------------------------------- Player 2 overrides (-1 = follow the game)
+    static std::map<IconType, int> s_p2Icon;
+    static std::map<IconType, std::string> s_p2Custom;
+    static int s_p2Col1 = -1, s_p2Col2 = -1, s_p2GlowCol = -1, s_p2Glow = -1;
+
+    static bool anyChange() {
+        return !s_originalVanilla.empty() || s_colorsChanged || !s_p2Icon.empty() || !s_p2Custom.empty()
+            || s_p2Col1 >= 0 || s_p2Col2 >= 0 || s_p2GlowCol >= 0 || s_p2Glow >= 0;
+    }
 
     static void setVanilla(IconType type, int id) {
         auto gm = GameManager::get();
@@ -45,35 +61,88 @@ namespace eclipse::hacks::Player {
             case IconType::Robot: gm->setPlayerRobot(id); break;
             case IconType::Spider: gm->setPlayerSpider(id); break;
             case IconType::Swing: gm->setPlayerSwing(id); break;
+            case IconType::Jetpack: gm->setPlayerJetpack(id); break;
             default: break;
         }
     }
 
+    static void callUpdate(PlayerObject* player, IconType type, int id) {
+        switch (type) {
+            case IconType::Cube: player->updatePlayerFrame(id); break;
+            case IconType::Ship: player->updatePlayerShipFrame(id); break;
+            case IconType::Ball: player->updatePlayerRollFrame(id); break;
+            case IconType::Ufo: player->updatePlayerBirdFrame(id); break;
+            case IconType::Wave: player->updatePlayerDartFrame(id); break;
+            case IconType::Robot: player->updatePlayerRobotFrame(id); break;
+            case IconType::Spider: player->updatePlayerSpiderFrame(id); break;
+            case IconType::Swing: player->updatePlayerSwingFrame(id); break;
+            case IconType::Jetpack: player->updatePlayerJetpackFrame(id); break;
+            default: break;
+        }
+    }
+
+    static bool p2Overrides(IconType type) {
+        return s_p2Icon.contains(type) || s_p2Custom.contains(type);
+    }
+
     static void rememberOriginal(IconType type) {
-        if (s_changed.contains(type)) return;
-        s_changed.insert(type);
+        if (s_originalVanilla.contains(type)) return;
         s_originalVanilla[type] = GameManager::get()->activeIconForType(type);
         auto info = more_icons::activeIcon(type);
         s_originalCustom[type] = info ? info->getName() : std::string();
     }
 
-    static void refreshPlayers(IconType type, int id, IconInfo* custom) {
+    static void rememberColors() {
+        if (s_colorsChanged) return;
+        auto gm = GameManager::get();
+        s_colorsChanged = true;
+        s_origColor1 = gm->getPlayerColor();
+        s_origColor2 = gm->getPlayerColor2();
+        s_origGlowColor = gm->getPlayerGlowColor();
+        s_origGlow = gm->getPlayerGlow();
+    }
+
+    // ---------------------------------------------------------------- colours
+    struct Colors { int c1, c2, glowCol; bool glow; };
+
+    static Colors colorsFor(bool p2) {
+        auto gm = GameManager::get();
+        Colors c{gm->getPlayerColor(), gm->getPlayerColor2(), gm->getPlayerGlowColor(), gm->getPlayerGlow()};
+        if (p2) {
+            std::swap(c.c1, c.c2);
+            if (s_p2Col1 >= 0) c.c1 = s_p2Col1;
+            if (s_p2Col2 >= 0) c.c2 = s_p2Col2;
+            if (s_p2GlowCol >= 0) c.glowCol = s_p2GlowCol;
+            if (s_p2Glow >= 0) c.glow = s_p2Glow != 0;
+        }
+        return c;
+    }
+
+    static void refreshColors() {
+        auto playLayer = utils::get<PlayLayer>();
+        if (!playLayer) return;
+        auto gm = GameManager::get();
+        if (playLayer->m_player1) {
+            auto c = colorsFor(false);
+            playLayer->m_player1->setColor(gm->colorForIdx(c.c1));
+            playLayer->m_player1->setSecondColor(gm->colorForIdx(c.c2));
+        }
+        if (playLayer->m_player2) {
+            auto c = colorsFor(true);
+            playLayer->m_player2->setColor(gm->colorForIdx(c.c1));
+            playLayer->m_player2->setSecondColor(gm->colorForIdx(c.c2));
+        }
+    }
+
+    // ---------------------------------------------------------------- applying icons
+    static void applyToPlayers(IconType type, int id, IconInfo* custom) {
         auto playLayer = utils::get<PlayLayer>();
         if (!playLayer) return;
 
         for (auto player : {playLayer->m_player1, playLayer->m_player2}) {
             if (!player) continue;
-            switch (type) {
-                case IconType::Cube: player->updatePlayerFrame(id); break;
-                case IconType::Ship: player->updatePlayerShipFrame(id); break;
-                case IconType::Ball: player->updatePlayerRollFrame(id); break;
-                case IconType::Ufo: player->updatePlayerBirdFrame(id); break;
-                case IconType::Wave: player->updatePlayerDartFrame(id); break;
-                case IconType::Robot: player->updatePlayerRobotFrame(id); break;
-                case IconType::Spider: player->updatePlayerSpiderFrame(id); break;
-                case IconType::Swing: player->updatePlayerSwingFrame(id); break;
-                default: break;
-            }
+            if (player->m_isSecondPlayer && p2Overrides(type)) continue;
+            callUpdate(player, type, id);
             if (custom) more_icons::updatePlayerObject(player, custom);
         }
     }
@@ -82,22 +151,63 @@ namespace eclipse::hacks::Player {
         rememberOriginal(type);
         if (more_icons::activeIcon(type)) more_icons::setIcon(nullptr, type);
         setVanilla(type, id);
-        refreshPlayers(type, id, nullptr);
+        applyToPlayers(type, id, nullptr);
     }
 
     static void applyCustom(IconType type, IconInfo* info) {
         rememberOriginal(type);
         more_icons::setIcon(info, type);
-        refreshPlayers(type, GameManager::get()->activeIconForType(type), info);
+        applyToPlayers(type, GameManager::get()->activeIconForType(type), info);
     }
 
-    static void restoreIcons() {
-        for (auto type : s_changed) {
-            setVanilla(type, s_originalVanilla[type]);
+    static void applyP2Vanilla(IconType type, int id) {
+        s_p2Icon[type] = id;
+        s_p2Custom.erase(type);
+        if (auto playLayer = utils::get<PlayLayer>(); playLayer && playLayer->m_player2) {
+            callUpdate(playLayer->m_player2, type, id);
+        }
+    }
+
+    static void applyP2Custom(IconType type, IconInfo* info) {
+        s_p2Icon.erase(type);
+        s_p2Custom[type] = info->getName();
+        if (auto playLayer = utils::get<PlayLayer>(); playLayer && playLayer->m_player2) {
+            callUpdate(playLayer->m_player2, type, GameManager::get()->activeIconForType(type));
+            more_icons::updatePlayerObject(playLayer->m_player2, info);
+        }
+    }
+
+    static void setColorValue(int which, int index, bool p2) {
+        // which: 0 = colour 1, 1 = colour 2, 2 = glow colour
+        auto gm = GameManager::get();
+        if (p2) {
+            if (which == 0) s_p2Col1 = index;
+            else if (which == 1) s_p2Col2 = index;
+            else s_p2GlowCol = index;
+        } else {
+            rememberColors();
+            if (which == 0) gm->setPlayerColor(index);
+            else if (which == 1) gm->setPlayerColor2(index);
+            else gm->setPlayerGlowColor(index);
+        }
+        refreshColors();
+    }
+
+    static void setGlow(bool on, bool p2) {
+        if (p2) {
+            s_p2Glow = on ? 1 : 0;
+        } else {
+            rememberColors();
+            GameManager::get()->setPlayerGlow(on);
+        }
+    }
+
+    static void restoreAll() {
+        for (auto const& [type, id] : s_originalVanilla) {
+            setVanilla(type, id);
             auto const& name = s_originalCustom[type];
             more_icons::setIcon(name.empty() ? nullptr : more_icons::getIcon(name, type), type);
         }
-        s_changed.clear();
         s_originalVanilla.clear();
         s_originalCustom.clear();
 
@@ -105,17 +215,23 @@ namespace eclipse::hacks::Player {
             auto gm = GameManager::get();
             gm->setPlayerColor(s_origColor1);
             gm->setPlayerColor2(s_origColor2);
+            gm->setPlayerGlowColor(s_origGlowColor);
+            gm->setPlayerGlow(s_origGlow);
             s_colorsChanged = false;
         }
+
+        s_p2Icon.clear();
+        s_p2Custom.clear();
+        s_p2Col1 = s_p2Col2 = s_p2GlowCol = s_p2Glow = -1;
     }
 
-    // ------------------------------------------------------------------ randomiser
+    // ---------------------------------------------------------------- randomiser
     static std::mt19937& rng() {
         static std::mt19937 gen{std::random_device{}()};
         return gen;
     }
 
-    static void randomiseIcons() {
+    static void randomise() {
         auto gm = GameManager::get();
 
         struct Entry { IconType type; char const* key; };
@@ -143,16 +259,6 @@ namespace eclipse::hacks::Player {
             }
         }
 
-        bool col1 = config::get<bool>("player.iconicrandomiser.col1", true);
-        bool col2 = config::get<bool>("player.iconicrandomiser.col2", true);
-        if (!col1 && !col2) return;
-
-        if (!s_colorsChanged) {
-            s_colorsChanged = true;
-            s_origColor1 = gm->getPlayerColor();
-            s_origColor2 = gm->getPlayerColor2();
-        }
-
         auto pick = [&](UnlockType type) {
             for (int tries = 0; tries < 80; tries++) {
                 int id = static_cast<int>(rng()() % 106u);
@@ -160,164 +266,275 @@ namespace eclipse::hacks::Player {
             }
             return 0;
         };
-        if (col1) gm->setPlayerColor(pick(UnlockType::Col1));
-        if (col2) gm->setPlayerColor2(pick(UnlockType::Col2));
-
-        if (auto playLayer = utils::get<PlayLayer>()) {
-            for (auto player : {playLayer->m_player1, playLayer->m_player2}) {
-                if (!player) continue;
-                player->setColor(gm->colorForIdx(gm->getPlayerColor()));
-                player->setSecondColor(gm->colorForIdx(gm->getPlayerColor2()));
-            }
-        }
+        if (config::get<bool>("player.iconicrandomiser.col1", true)) setColorValue(0, pick(UnlockType::Col1), false);
+        if (config::get<bool>("player.iconicrandomiser.col2", true)) setColorValue(1, pick(UnlockType::Col2), false);
     }
+
+    // ---------------------------------------------------------------- hooks helpers (Player 2)
+    static int p2Id(PlayerObject* self, IconType type, int id) {
+        if (!self->m_isSecondPlayer) return id;
+        auto it = s_p2Icon.find(type);
+        return it != s_p2Icon.end() ? it->second : id;
+    }
+
+    static void p2After(PlayerObject* self, IconType type) {
+        if (!self->m_isSecondPlayer) return;
+        auto it = s_p2Custom.find(type);
+        if (it == s_p2Custom.end()) return;
+        if (auto info = more_icons::getIcon(it->second, type)) more_icons::updatePlayerObject(self, info);
+    }
+
+    // ---------------------------------------------------------------- logo
+    static cocos2d::CCSprite* makeLogo() {
+        auto cache = cocos2d::CCTextureCache::sharedTextureCache();
+        auto texture = cache->textureForKey("eclipse-iconic-btn");
+        if (!texture) {
+            auto image = new cocos2d::CCImage();
+            if (image->initWithImageData(const_cast<unsigned char*>(kIconicBtnPng), kIconicBtnPngSize)) {
+                texture = cache->addUIImage(image, "eclipse-iconic-btn");
+            }
+            image->release();
+        }
+        return texture ? cocos2d::CCSprite::createWithTexture(texture) : nullptr;
+    }
+}
+
+    using namespace iconic;
 
     // ------------------------------------------------------------------ popup
     class IconicPopup : public geode::Popup {
     protected:
-        static constexpr int VANILLA_PER_PAGE = 20; // 2 rows x 10
-        static constexpr int CUSTOM_PER_PAGE = 10;  // 1 row x 10
+        static constexpr float W = 520.f;
+        static constexpr float H = 300.f;
+        static constexpr int VANILLA_PER_PAGE = 36; // 12 x 3
+        static constexpr int CUSTOM_PER_PAGE = 12;  // 1 row
+        static constexpr int COLOR_COUNT = 107;
 
+        bool m_p2 = false;
+        int m_tab = 0; // 0 icons, 1 colour 1, 2 colour 2, 3 glow
         IconType m_type = IconType::Cube;
         int m_vanillaPage = 0;
         int m_customPage = 0;
         cocos2d::CCNode* m_content = nullptr;
 
         bool init() {
-            if (!Popup::init(400.f, 275.f)) return false;
+            if (!Popup::init(W, H)) return false;
             this->setID("iconic-popup"_spr);
-
-            auto title = cocos2d::CCLabelBMFont::create("Iconic", "goldFont.fnt");
-            title->setScale(0.7f);
-            m_mainLayer->addChildAtPosition(title, geode::Anchor::Top, {0.f, -16.f});
-
             this->refresh();
             return true;
         }
 
-        cocos2d::CCMenuItem* makeCell(cocos2d::CCNode* sprite, Function<void()>&& onClick, bool selected) {
-            auto button = gui::cocos::createSpriteExtra(sprite, [onClick = std::move(onClick)](auto) mutable { onClick(); });
-            if (selected) {
-                auto mark = cocos2d::CCSprite::createWithSpriteFrameName("GJ_completesIcon_001.png");
-                if (mark) {
-                    mark->setScale(0.45f);
-                    mark->setPosition({sprite->getContentWidth() - 4.f, 4.f});
-                    sprite->addChild(mark, 5);
-                }
-            }
-            return button;
+        void later() {
+            geode::queueInMainThread([this] { this->refresh(); });
         }
 
-        void addArrows(cocos2d::CCMenu* menu, float y, int page, int pages, Function<void(int)>&& setPage) {
-            auto shared = std::make_shared<Function<void(int)>>(std::move(setPage));
-            if (pages <= 1) return;
+        // the icon the given player currently uses for a type
+        int currentId(IconType type, bool p2) {
+            if (p2) {
+                auto it = s_p2Icon.find(type);
+                if (it != s_p2Icon.end()) return it->second;
+            }
+            return GameManager::get()->activeIconForType(type);
+        }
 
-            auto label = cocos2d::CCLabelBMFont::create(fmt::format("{}/{}", page + 1, pages).c_str(), "bigFont.fnt");
-            label->setScale(0.4f);
-            label->setPosition({200.f, y});
-            menu->addChild(label);
+        std::string currentCustom(IconType type, bool p2) {
+            if (p2) {
+                if (s_p2Icon.contains(type)) return {};
+                auto it = s_p2Custom.find(type);
+                if (it != s_p2Custom.end()) return it->second;
+            }
+            auto info = more_icons::activeIcon(type);
+            return info ? info->getName() : std::string();
+        }
+
+        SimplePlayer* makeIcon(IconType type, int id, IconInfo* custom, bool p2) {
+            auto gm = GameManager::get();
+            auto player = SimplePlayer::create(0);
+            player->updatePlayerFrame(id, type);
+            auto c = colorsFor(p2);
+            player->setColor(gm->colorForIdx(c.c1));
+            player->setSecondColor(gm->colorForIdx(c.c2));
+            if (c.glow) player->setGlowOutline(gm->colorForIdx(c.glowCol));
+            else player->disableGlowOutline();
+            if (custom) more_icons::updateSimplePlayer(player, custom);
+            return player;
+        }
+
+        void addMark(cocos2d::CCNode* node, float size) {
+            auto mark = cocos2d::CCSprite::createWithSpriteFrameName("GJ_select_001.png");
+            if (!mark) return;
+            mark->setScale(size / mark->getContentWidth());
+            mark->setPosition({node->getContentWidth() / 2, node->getContentHeight() / 2});
+            node->addChild(mark, 5);
+        }
+
+        cocos2d::CCMenuItem* makeButton(cocos2d::CCNode* sprite, Function<void()>&& onClick) {
+            return gui::cocos::createSpriteExtra(sprite, [onClick = std::move(onClick)](auto) mutable { onClick(); });
+        }
+
+        cocos2d::CCMenuItem* makeLabelButton(char const* text, float width, bool selected, Function<void()>&& onClick) {
+            auto sprite = ButtonSprite::create(
+                text, static_cast<int>(width), true, "bigFont.fnt",
+                selected ? "GJ_button_02.png" : "GJ_button_01.png", 22.f, 0.5f
+            );
+            return this->makeButton(sprite, std::move(onClick));
+        }
+
+        void addPager(cocos2d::CCMenu* menu, float y, int page, int pages, Function<void(int)>&& setPage) {
+            if (pages <= 1) return;
+            auto shared = std::make_shared<Function<void(int)>>(std::move(setPage));
 
             auto left = cocos2d::CCSprite::createWithSpriteFrameName("GJ_arrow_01_001.png");
             left->setScale(0.5f);
-            auto leftBtn = gui::cocos::createSpriteExtra(left, [shared, page, pages](auto) {
-                (*shared)((page + pages - 1) % pages);
-            });
-            leftBtn->setPosition({150.f, y});
+            auto leftBtn = this->makeButton(left, [shared, page, pages] { (*shared)((page + pages - 1) % pages); });
+            leftBtn->setPosition({24.f, y});
             menu->addChild(leftBtn);
 
             auto right = cocos2d::CCSprite::createWithSpriteFrameName("GJ_arrow_01_001.png");
             right->setScale(0.5f);
             right->setFlipX(true);
-            auto rightBtn = gui::cocos::createSpriteExtra(right, [shared, page, pages](auto) {
-                (*shared)((page + 1) % pages);
-            });
-            rightBtn->setPosition({250.f, y});
+            auto rightBtn = this->makeButton(right, [shared, page, pages] { (*shared)((page + 1) % pages); });
+            rightBtn->setPosition({W - 24.f, y});
             menu->addChild(rightBtn);
+        }
+
+        cocos2d::CCLabelBMFont* addLabel(char const* text, cocos2d::CCPoint pos, float scale, bool left = true) {
+            auto label = cocos2d::CCLabelBMFont::create(text, "goldFont.fnt");
+            label->setScale(scale);
+            label->setAnchorPoint({left ? 0.f : 1.f, 0.5f});
+            label->setPosition(pos);
+            m_content->addChild(label);
+            return label;
         }
 
         void refresh() {
             if (m_content) m_content->removeFromParentAndCleanup(true);
 
             m_content = cocos2d::CCNode::create();
-            m_content->setContentSize(m_mainLayer->getContentSize());
-            m_content->setPosition({0.f, 0.f});
+            m_content->setContentSize({W, H});
             m_content->setAnchorPoint({0.f, 0.f});
+            m_content->setPosition({0.f, 0.f});
             m_mainLayer->addChild(m_content);
 
             auto menu = cocos2d::CCMenu::create();
-            menu->setContentSize(m_mainLayer->getContentSize());
-            menu->setPosition({0.f, 0.f});
+            menu->setContentSize({W, H});
             menu->setAnchorPoint({0.f, 0.f});
+            menu->setPosition({0.f, 0.f});
             m_content->addChild(menu);
 
             auto gm = GameManager::get();
 
-            // ---- icon type tabs
-            struct TypeName { IconType type; char const* name; };
-            static constexpr TypeName types[] = {
-                {IconType::Cube, "Cube"}, {IconType::Ship, "Ship"}, {IconType::Ball, "Ball"}, {IconType::Ufo, "UFO"},
-                {IconType::Wave, "Wave"}, {IconType::Robot, "Robot"}, {IconType::Spider, "Spider"}, {IconType::Swing, "Swing"},
-            };
-            float tabX = 32.f;
-            for (auto const& [type, name] : types) {
-                auto sprite = ButtonSprite::create(
-                    name, 40, true, "bigFont.fnt", type == m_type ? "GJ_button_02.png" : "GJ_button_01.png", 18.f, 0.45f
-                );
-                auto tab = gui::cocos::createSpriteExtra(sprite, [this, type = type](auto) {
+            // ---- top strip: every gamemode with the icon in use (like Mega Hack)
+            auto strip = cocos2d::CCLayerColor::create({30, 110, 200, 200}, W - 30.f, 62.f);
+            strip->setPosition({15.f, H - 82.f});
+            m_content->addChild(strip, -1);
+            auto ground = cocos2d::CCLayerColor::create({60, 190, 255, 255}, W - 30.f, 14.f);
+            ground->setPosition({15.f, H - 82.f});
+            m_content->addChild(ground, -1);
+
+            float x = 52.f;
+            for (auto type : kTypes) {
+                int id = this->currentId(type, m_p2);
+                auto name = this->currentCustom(type, m_p2);
+                IconInfo* custom = name.empty() ? nullptr : more_icons::getIcon(name, type);
+
+                auto icon = this->makeIcon(type, id, custom, m_p2);
+                icon->setScale(0.9f);
+                auto button = this->makeButton(icon, [this, type] {
                     m_type = type;
                     m_vanillaPage = 0;
                     m_customPage = 0;
-                    geode::queueInMainThread([this] { this->refresh(); });
+                    this->later();
                 });
-                tab->setPosition({tabX, 232.f});
-                menu->addChild(tab);
-                tabX += 48.f;
+                button->setPosition({x, H - 56.f});
+                menu->addChild(button);
+
+                if (type == m_type) {
+                    auto mark = cocos2d::CCSprite::createWithSpriteFrameName("GJ_select_001.png");
+                    if (mark) {
+                        mark->setScale(46.f / mark->getContentWidth());
+                        mark->setPosition({x, H - 56.f});
+                        m_content->addChild(mark, 3);
+                    }
+                }
+                x += 54.f;
             }
 
+            // ---- player + tabs row
+            float rowY = H - 100.f;
+            auto p1 = this->makeLabelButton("P1", 30.f, !m_p2, [this] { m_p2 = false; this->later(); });
+            p1->setPosition({38.f, rowY});
+            menu->addChild(p1);
+            auto p2 = this->makeLabelButton("P2", 30.f, m_p2, [this] { m_p2 = true; this->later(); });
+            p2->setPosition({82.f, rowY});
+            menu->addChild(p2);
+
+            static constexpr char const* tabNames[] = {"Icons", "Col 1", "Col 2", "Glow"};
+            for (int i = 0; i < 4; i++) {
+                auto tab = this->makeLabelButton(tabNames[i], 54.f, m_tab == i, [this, i] {
+                    m_tab = i;
+                    this->later();
+                });
+                tab->setPosition({175.f + i * 76.f, rowY});
+                menu->addChild(tab);
+            }
+
+            if (m_tab == 3) {
+                bool glowOn = colorsFor(m_p2).glow;
+                auto toggle = this->makeLabelButton(glowOn ? "Glow: On" : "Glow: Off", 62.f, glowOn, [this, glowOn] {
+                    setGlow(!glowOn, m_p2);
+                    this->later();
+                });
+                toggle->setPosition({W - 62.f, rowY});
+                menu->addChild(toggle);
+            }
+
+            if (m_tab == 0) this->buildIcons(menu);
+            else this->buildColors(menu);
+        }
+
+        void buildIcons(cocos2d::CCMenu* menu) {
+            auto gm = GameManager::get();
             auto type = m_type;
-            auto selectedVanilla = gm->activeIconForType(type);
-            auto selectedCustom = more_icons::activeIcon(type);
+            int selectedVanilla = this->currentId(type, m_p2);
+            auto selectedCustom = this->currentCustom(type, m_p2);
 
-            auto makePlayer = [&](int id) {
-                auto player = SimplePlayer::create(0);
-                player->updatePlayerFrame(id, type);
-                player->setColor(gm->colorForIdx(gm->getPlayerColor()));
-                player->setSecondColor(gm->colorForIdx(gm->getPlayerColor2()));
-                player->setScale(0.8f);
-                return player;
-            };
-
-            // ---- vanilla icons (2 rows)
-            auto vanillaLabel = cocos2d::CCLabelBMFont::create("Vanilla", "goldFont.fnt");
-            vanillaLabel->setScale(0.5f);
-            vanillaLabel->setAnchorPoint({0.f, 0.5f});
-            vanillaLabel->setPosition({20.f, 205.f});
-            m_content->addChild(vanillaLabel);
+            // ---- vanilla icons
+            this->addLabel("Vanilla", {20.f, H - 124.f}, 0.45f);
 
             int vanillaCount = std::max(1, gm->countForType(type));
             int vanillaPages = (vanillaCount + VANILLA_PER_PAGE - 1) / VANILLA_PER_PAGE;
             m_vanillaPage = std::clamp(m_vanillaPage, 0, vanillaPages - 1);
+            if (vanillaPages > 1) {
+                this->addLabel(fmt::format("{}/{}", m_vanillaPage + 1, vanillaPages).c_str(), {W - 20.f, H - 124.f}, 0.35f, false);
+            }
 
             for (int i = 0; i < VANILLA_PER_PAGE; i++) {
                 int id = m_vanillaPage * VANILLA_PER_PAGE + i + 1;
                 if (id > vanillaCount) break;
 
-                bool selected = !selectedCustom && selectedVanilla == id;
-                auto cell = this->makeCell(makePlayer(id), [type, id] { applyVanilla(type, id); }, selected);
-                cell->setPosition({35.f + (i % 10) * 36.f, 175.f - (i / 10) * 38.f});
+                bool unlocked = gm->isIconUnlocked(id, type);
+                auto icon = this->makeIcon(type, id, nullptr, m_p2);
+                icon->setScale(0.75f);
+                if (!unlocked) icon->setOpacity(90);
+                if (selectedCustom.empty() && selectedVanilla == id) this->addMark(icon, icon->getContentWidth() * 1.5f);
+
+                auto cell = this->makeButton(icon, [this, type, id, unlocked] {
+                    if (!unlocked) return;
+                    if (m_p2) applyP2Vanilla(type, id);
+                    else applyVanilla(type, id);
+                    this->later();
+                });
+                cell->setPosition({62.f + (i % 12) * 36.f, H - 148.f - (i / 12) * 34.f});
                 menu->addChild(cell);
             }
-            this->addArrows(menu, 112.f, m_vanillaPage, vanillaPages, [this](int page) {
+            this->addPager(menu, H - 183.f, m_vanillaPage, vanillaPages, [this](int page) {
                 m_vanillaPage = page;
-                geode::queueInMainThread([this] { this->refresh(); });
+                this->later();
             });
 
             // ---- More Icons (new icons below)
-            auto customLabel = cocos2d::CCLabelBMFont::create("More Icons", "goldFont.fnt");
-            customLabel->setScale(0.5f);
-            customLabel->setAnchorPoint({0.f, 0.5f});
-            customLabel->setPosition({20.f, 90.f});
-            m_content->addChild(customLabel);
+            this->addLabel("More Icons", {20.f, 60.f}, 0.45f);
 
             auto customIcons = more_icons::getIcons(type);
             if (!customIcons || customIcons->empty()) {
@@ -328,7 +545,7 @@ namespace eclipse::hacks::Player {
                     "chatFont.fnt"
                 );
                 none->setScale(0.8f);
-                none->setPosition({200.f, 55.f});
+                none->setPosition({W / 2, 30.f});
                 m_content->addChild(none);
                 return;
             }
@@ -336,30 +553,83 @@ namespace eclipse::hacks::Player {
             int customCount = static_cast<int>(customIcons->size());
             int customPages = (customCount + CUSTOM_PER_PAGE - 1) / CUSTOM_PER_PAGE;
             m_customPage = std::clamp(m_customPage, 0, customPages - 1);
+            if (customPages > 1) {
+                this->addLabel(fmt::format("{}/{}", m_customPage + 1, customPages).c_str(), {W - 20.f, 60.f}, 0.35f, false);
+            }
 
             for (int i = 0; i < CUSTOM_PER_PAGE; i++) {
                 int index = m_customPage * CUSTOM_PER_PAGE + i;
                 if (index >= customCount) break;
 
                 auto info = &(*customIcons)[index];
-                auto player = SimplePlayer::create(0);
-                player->setColor(gm->colorForIdx(gm->getPlayerColor()));
-                player->setSecondColor(gm->colorForIdx(gm->getPlayerColor2()));
-                player->setScale(0.8f);
-                more_icons::updateSimplePlayer(player, info);
-
-                bool selected = selectedCustom && selectedCustom->getName() == info->getName();
+                auto icon = this->makeIcon(type, 1, info, m_p2);
+                icon->setScale(0.75f);
                 auto name = info->getName();
-                auto cell = this->makeCell(player, [type, name] {
-                    if (auto found = more_icons::getIcon(name, type)) applyCustom(type, found);
-                }, selected);
-                cell->setPosition({35.f + i * 36.f, 62.f});
+                if (selectedCustom == name) this->addMark(icon, icon->getContentWidth() * 1.5f);
+
+                auto cell = this->makeButton(icon, [this, type, name] {
+                    auto found = more_icons::getIcon(name, type);
+                    if (!found) return;
+                    if (m_p2) applyP2Custom(type, found);
+                    else applyCustom(type, found);
+                    this->later();
+                });
+                cell->setPosition({62.f + i * 36.f, 32.f});
                 menu->addChild(cell);
             }
-            this->addArrows(menu, 24.f, m_customPage, customPages, [this](int page) {
+            this->addPager(menu, 32.f, m_customPage, customPages, [this](int page) {
                 m_customPage = page;
-                geode::queueInMainThread([this] { this->refresh(); });
+                this->later();
             });
+        }
+
+        void buildColors(cocos2d::CCMenu* menu) {
+            auto gm = GameManager::get();
+            int which = m_tab - 1; // 0 = col 1, 1 = col 2, 2 = glow
+            auto current = colorsFor(m_p2);
+            int selected = which == 0 ? current.c1 : (which == 1 ? current.c2 : current.glowCol);
+            UnlockType unlockType = which == 0 ? UnlockType::Col1 : UnlockType::Col2;
+
+            static constexpr char const* titles[] = {"Colour 1", "Colour 2", "Glow Colour"};
+            this->addLabel(titles[which], {20.f, H - 124.f}, 0.45f);
+
+            for (int i = 0; i < COLOR_COUNT; i++) {
+                bool unlocked = gm->isColorUnlocked(i, unlockType);
+
+                auto swatch = cocos2d::CCSprite::createWithSpriteFrameName("playerSquare_001.png");
+                if (!swatch) swatch = cocos2d::CCSprite::createWithSpriteFrameName("square02_001.png");
+                if (!swatch) continue;
+                swatch->setColor(gm->colorForIdx(i));
+                swatch->setScale(17.f / swatch->getContentWidth());
+                if (!unlocked) swatch->setOpacity(70);
+
+                // the mark is added after scaling so it keeps the swatch size
+                if (i == selected) {
+                    auto mark = cocos2d::CCSprite::createWithSpriteFrameName("GJ_select_001.png");
+                    if (mark) {
+                        mark->setScale(1.5f);
+                        mark->setPosition({swatch->getContentWidth() / 2, swatch->getContentHeight() / 2});
+                        swatch->addChild(mark, 5);
+                    }
+                }
+
+                auto cell = this->makeButton(swatch, [this, which, i, unlocked] {
+                    if (!unlocked) return;
+                    setColorValue(which, i, m_p2);
+                    this->later();
+                });
+                cell->setPosition({33.f + (i % 25) * 19.f, H - 150.f - (i / 25) * 22.f});
+                menu->addChild(cell);
+            }
+
+            // preview of the result
+            auto gmType = m_type;
+            auto name = this->currentCustom(gmType, m_p2);
+            IconInfo* custom = name.empty() ? nullptr : more_icons::getIcon(name, gmType);
+            auto preview = this->makeIcon(gmType, this->currentId(gmType, m_p2), custom, m_p2);
+            preview->setScale(1.4f);
+            preview->setPosition({W / 2, 40.f});
+            m_content->addChild(preview);
         }
 
     public:
@@ -375,30 +645,12 @@ namespace eclipse::hacks::Player {
     };
 
     // ------------------------------------------------------------------ hack + hooks
-    static cocos2d::CCSprite* makeIconicLogo() {
-        auto cache = cocos2d::CCTextureCache::sharedTextureCache();
-        auto texture = cache->textureForKey("eclipse-iconic-btn");
-        if (!texture) {
-            auto image = new cocos2d::CCImage();
-            if (image->initWithImageData(const_cast<unsigned char*>(kIconicBtnPng), kIconicBtnPngSize)) {
-                texture = cache->addUIImage(image, "eclipse-iconic-btn");
-            }
-            image->release();
-        }
-        if (!texture) return nullptr;
-
-        auto sprite = cocos2d::CCSprite::createWithTexture(texture);
-        if (!sprite) return nullptr;
-        sprite->setScale(30.f / sprite->getContentWidth());
-        return sprite;
-    }
-
     class $hack(Iconic) {
         void init() override {
             i18n::addExtra("player.iconic", "Iconic");
             i18n::addExtra(
                 "player.iconic.desc",
-                "Adds an Iconic button to the pause menu to change your icon while playing, including icons from the More Icons mod."
+                "Adds an Iconic button to the pause menu to change icons and colours of Player 1 and Player 2 while playing, including icons from the More Icons mod."
             );
 
             gui::MenuTab::find("tab.player")->addToggle("player.iconic")->setDescription()->handleKeybinds();
@@ -448,33 +700,88 @@ namespace eclipse::hacks::Player {
 
     REGISTER_HACK(IconicRandomiser)
 
+    // Player 2 can use its own icons
+    class $modify(IconicPlayerHook, PlayerObject) {
+        void updatePlayerFrame(int id) {
+            PlayerObject::updatePlayerFrame(p2Id(this, IconType::Cube, id));
+            p2After(this, IconType::Cube);
+        }
+        void updatePlayerShipFrame(int id) {
+            PlayerObject::updatePlayerShipFrame(p2Id(this, IconType::Ship, id));
+            p2After(this, IconType::Ship);
+        }
+        void updatePlayerRollFrame(int id) {
+            PlayerObject::updatePlayerRollFrame(p2Id(this, IconType::Ball, id));
+            p2After(this, IconType::Ball);
+        }
+        void updatePlayerBirdFrame(int id) {
+            PlayerObject::updatePlayerBirdFrame(p2Id(this, IconType::Ufo, id));
+            p2After(this, IconType::Ufo);
+        }
+        void updatePlayerDartFrame(int id) {
+            PlayerObject::updatePlayerDartFrame(p2Id(this, IconType::Wave, id));
+            p2After(this, IconType::Wave);
+        }
+        void updatePlayerRobotFrame(int id) {
+            PlayerObject::updatePlayerRobotFrame(p2Id(this, IconType::Robot, id));
+            p2After(this, IconType::Robot);
+        }
+        void updatePlayerSpiderFrame(int id) {
+            PlayerObject::updatePlayerSpiderFrame(p2Id(this, IconType::Spider, id));
+            p2After(this, IconType::Spider);
+        }
+        void updatePlayerSwingFrame(int id) {
+            PlayerObject::updatePlayerSwingFrame(p2Id(this, IconType::Swing, id));
+            p2After(this, IconType::Swing);
+        }
+        void updatePlayerJetpackFrame(int id) {
+            PlayerObject::updatePlayerJetpackFrame(p2Id(this, IconType::Jetpack, id));
+            p2After(this, IconType::Jetpack);
+        }
+    };
+
     class $modify(IconicPauseLayerHook, PauseLayer) {
         void customSetup() override {
             PauseLayer::customSetup();
 
-            if (!config::get<"player.iconic", bool>(false)) return;
+            if (!config::get<bool>("player.iconic", false)) return;
 
             auto gm = GameManager::get();
+            auto left = this->getChildByID("left-button-menu");
 
-            // logo: the player's current cube inside a round green button
-            auto cube = SimplePlayer::create(0);
-            cube->updatePlayerFrame(gm->activeIconForType(IconType::Cube), IconType::Cube);
-            cube->setColor(gm->colorForIdx(gm->getPlayerColor()));
-            cube->setSecondColor(gm->colorForIdx(gm->getPlayerColor2()));
-            if (auto custom = more_icons::activeIcon(IconType::Cube)) more_icons::updateSimplePlayer(cube, custom);
+            // same size as the buttons that are already there (like the quest button)
+            float target = 28.f;
+            if (left) {
+                for (auto child : geode::cocos::CCArrayExt<cocos2d::CCNode*>(left->getChildren())) {
+                    if (child->getContentWidth() > 1.f) {
+                        target = child->getContentWidth() * child->getScaleX();
+                        break;
+                    }
+                }
+            }
 
-            // Mega Hack's Iconic logo (embedded in the mod); falls back to the round cube button
-            cocos2d::CCNode* sprite = makeIconicLogo();
-            if (!sprite) sprite = geode::CircleButtonSprite::create(cube, geode::CircleBaseColor::Green, geode::CircleBaseSize::Medium);
+            cocos2d::CCNode* sprite = makeLogo();
+            if (sprite) {
+                sprite->setScale(target / sprite->getContentWidth());
+            } else {
+                auto cube = SimplePlayer::create(0);
+                cube->updatePlayerFrame(gm->activeIconForType(IconType::Cube), IconType::Cube);
+                cube->setColor(gm->colorForIdx(gm->getPlayerColor()));
+                cube->setSecondColor(gm->colorForIdx(gm->getPlayerColor2()));
+                sprite = geode::CircleButtonSprite::create(cube, geode::CircleBaseColor::Green, geode::CircleBaseSize::Medium);
+                sprite->setScale(target / sprite->getContentWidth());
+            }
+
             auto button = gui::cocos::createSpriteExtra(sprite, [](auto) {
                 if (auto popup = IconicPopup::create()) popup->show();
             });
             button->setID("iconic-button"_spr);
 
-            // below the other buttons in the left column (top-left of the screen)
-            if (auto left = this->getChildByID("left-button-menu")) {
+            if (left) {
                 left->addChild(button);
                 left->updateLayout();
+                // other mods add their buttons here too: lay everything out again once all of them are in
+                geode::queueInMainThread([menu = geode::Ref<cocos2d::CCNode>(left)] { menu->updateLayout(); });
             } else {
                 auto winSize = cocos2d::CCDirector::get()->getWinSize();
                 auto menu = cocos2d::CCMenu::create();
@@ -490,12 +797,12 @@ namespace eclipse::hacks::Player {
     class $modify(IconicPlayLayerHook, PlayLayer) {
         void resetLevel() {
             PlayLayer::resetLevel();
-            if (config::get<bool>("player.iconicrandomiser", false)) randomiseIcons();
+            if (config::get<bool>("player.iconicrandomiser", false)) randomise();
         }
 
         void onExit() override {
             PlayLayer::onExit();
-            if (!s_changed.empty() || s_colorsChanged) restoreIcons();
+            if (anyChange()) restoreAll();
         }
     };
 }
