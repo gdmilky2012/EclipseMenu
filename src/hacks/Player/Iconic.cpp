@@ -5,6 +5,7 @@
 #include <map>
 #include <random>
 #include <string>
+#include <vector>
 
 #include <modules/config/config.hpp>
 #include <modules/gui/gui.hpp>
@@ -22,6 +23,7 @@
     #include <hiimjustin000.more_icons/include/MoreIcons.hpp>
 #endif
 
+#include <Geode/ui/Notification.hpp>
 #include <Geode/modify/PauseLayer.hpp>
 #include <Geode/modify/PlayLayer.hpp>
 #include <Geode/modify/PlayerObject.hpp>
@@ -231,6 +233,85 @@ namespace iconic {
         return gen;
     }
 
+    // ---------------------------------------------------------------- icon sets (saved looks used by the randomiser)
+    static int setCount() { return config::get<int>("iconic.sets.count", 0); }
+
+    static std::string serializeCurrent() {
+        auto gm = GameManager::get();
+        std::string out;
+        for (auto type : kTypes) {
+            auto info = more_icons::activeIcon(type);
+            out += fmt::format("{}~{};", gm->activeIconForType(type), info ? info->getName() : std::string());
+        }
+        out += fmt::format("{},{},{},{}", gm->getPlayerColor(), gm->getPlayerColor2(), gm->getPlayerGlowColor(), gm->getPlayerGlow() ? 1 : 0);
+        return out;
+    }
+
+    static void saveCurrentSet() {
+        int n = setCount();
+        config::set(fmt::format("iconic.set.{}", n), serializeCurrent());
+        config::set("iconic.sets.count", n + 1);
+    }
+
+    static void clearSets() {
+        config::set("iconic.sets.count", 0);
+    }
+
+    static std::vector<std::string> split(std::string const& text, char sep) {
+        std::vector<std::string> parts;
+        size_t start = 0;
+        while (true) {
+            auto pos = text.find(sep, start);
+            if (pos == std::string::npos) {
+                parts.push_back(text.substr(start));
+                break;
+            }
+            parts.push_back(text.substr(start, pos - start));
+            start = pos + 1;
+        }
+        return parts;
+    }
+
+    static bool applySet(int index) {
+        auto data = config::get<std::string>(fmt::format("iconic.set.{}", index), "");
+        if (data.empty()) return false;
+
+        auto parts = split(data, ';');
+        if (parts.size() < std::size(kTypes) + 1) return false;
+
+        for (size_t i = 0; i < std::size(kTypes); i++) {
+            auto type = kTypes[i];
+            auto pos = parts[i].find('~');
+            if (pos == std::string::npos) continue;
+            int id = std::atoi(parts[i].substr(0, pos).c_str());
+            auto name = parts[i].substr(pos + 1);
+            if (!name.empty()) {
+                if (auto info = more_icons::getIcon(name, type)) {
+                    applyCustom(type, info);
+                    continue;
+                }
+            }
+            if (id > 0) applyVanilla(type, id);
+        }
+
+        auto colors = split(parts.back(), ',');
+        if (colors.size() >= 4) {
+            setColorValue(0, std::atoi(colors[0].c_str()), false);
+            setColorValue(1, std::atoi(colors[1].c_str()), false);
+            setColorValue(2, std::atoi(colors[2].c_str()), false);
+            setGlow(std::atoi(colors[3].c_str()) != 0, false);
+        }
+        return true;
+    }
+
+    static int s_resets = 0;
+    static int s_lastSet = -1;
+
+    static void resetCounters() {
+        s_resets = 0;
+        s_lastSet = -1;
+    }
+
     static void randomise() {
         auto gm = GameManager::get();
 
@@ -268,6 +349,30 @@ namespace iconic {
         };
         if (config::get<bool>("player.iconicrandomiser.col1", true)) setColorValue(0, pick(UnlockType::Col1), false);
         if (config::get<bool>("player.iconicrandomiser.col2", true)) setColorValue(1, pick(UnlockType::Col2), false);
+    }
+
+    static void onLevelReset() {
+        if (!config::get<bool>("player.iconicrandomiser", false)) return;
+
+        // 0 / empty = every attempt, otherwise only every N-th attempt
+        int every = config::get<int>("player.iconicrandomiser.attempts", 0);
+        s_resets++;
+        if (every > 1 && s_resets % every != 0) return;
+
+        int count = setCount();
+        if (config::get<bool>("player.iconicrandomiser.sets", false) && count > 0) {
+            int index = 0;
+            if (count > 1) {
+                bool noRepeat = config::get<bool>("player.iconicrandomiser.consecutive", false);
+                for (int tries = 0; tries < 50; tries++) {
+                    index = static_cast<int>(rng()() % static_cast<unsigned>(count));
+                    if (!noRepeat || index != s_lastSet) break;
+                }
+            }
+            s_lastSet = index;
+            if (applySet(index)) return;
+        }
+        randomise();
     }
 
     // ---------------------------------------------------------------- hooks helpers (Player 2)
@@ -475,8 +580,27 @@ namespace iconic {
                     m_tab = i;
                     this->later();
                 });
-                tab->setPosition({175.f + i * 76.f, rowY});
+                tab->setPosition({150.f + i * 66.f, rowY});
                 menu->addChild(tab);
+            }
+
+            if (m_tab == 0) {
+                auto save = this->makeLabelButton(
+                    fmt::format("Save Set ({})", setCount()).c_str(), 78.f, false, [this] {
+                        saveCurrentSet();
+                        geode::Notification::create(fmt::format("Icon set {} saved", setCount()), geode::NotificationIcon::Success)->show();
+                        this->later();
+                    }
+                );
+                save->setPosition({W - 120.f, rowY});
+                menu->addChild(save);
+
+                auto clear = this->makeLabelButton("Clear", 40.f, false, [this] {
+                    clearSets();
+                    this->later();
+                });
+                clear->setPosition({W - 38.f, rowY});
+                menu->addChild(clear);
             }
 
             if (m_tab == 3) {
@@ -679,16 +803,28 @@ namespace iconic {
                 i18n::addExtra(key, title);
                 config::setIfEmpty(key, true);
             }
+            i18n::addExtra("player.iconicrandomiser.sets", "Icon Set Randomiser");
+            i18n::addExtra("player.iconicrandomiser.consecutive", "Consecutive Repeat");
+            i18n::addExtra("player.iconicrandomiser.attempts", "Attempts");
+            i18n::addExtra("player.iconicrandomiser.attempts.title", "Attempts To Enable Icon Randomiser");
+            config::setIfEmpty("player.iconicrandomiser.sets", false);
+            config::setIfEmpty("player.iconicrandomiser.consecutive", false);
+            config::setIfEmpty("player.iconicrandomiser.attempts", 0);
             i18n::addExtra("player.iconicrandomiser", "Icon Randomiser");
             i18n::addExtra(
                 "player.iconicrandomiser.desc",
-                "Picks random unlocked icons and colours every time you restart the level. Choose which ones in the options. Your real icons come back when you leave the level."
+                "Picks random unlocked icons and colours every time you restart the level. Choose which ones in the options (the gear button). Icon Set Randomiser uses the sets you saved with Save Set in the Iconic menu; Consecutive Repeat on = the same set is never picked twice in a row; Attempts = randomise only every N attempts (0 or empty = every attempt). Your real icons come back when you leave the level."
             );
 
             gui::MenuTab::find("tab.player")->addToggle("player.iconicrandomiser")
                 ->handleKeybinds()
                 ->setDescription()
                 ->addOptions([](auto opts) {
+                    opts->addToggle("player.iconicrandomiser.sets");
+                    opts->addToggle("player.iconicrandomiser.consecutive");
+                    opts->addInputInt(
+                        "player.iconicrandomiser.attempts", "player.iconicrandomiser.attempts.title", 0, 1000000
+                    );
                     for (auto const& [key, title] : options) {
                         opts->addToggle(key);
                     }
@@ -797,12 +933,13 @@ namespace iconic {
     class $modify(IconicPlayLayerHook, PlayLayer) {
         void resetLevel() override {
             PlayLayer::resetLevel();
-            if (config::get<bool>("player.iconicrandomiser", false)) randomise();
+            onLevelReset();
         }
 
         void onExit() override {
             PlayLayer::onExit();
             if (anyChange()) restoreAll();
+            resetCounters();
         }
     };
 }
