@@ -2,6 +2,7 @@
 // Shows the vanilla icons and, below them, the custom icons of the More Icons mod.
 // The icons are put back to what they were when you leave the level.
 #include <algorithm>
+#include <random>
 #include <map>
 #include <set>
 #include <string>
@@ -12,6 +13,8 @@
 #include <modules/gui/cocos/nodes/CCMenuItemExt.hpp>
 #include <modules/hack/hack.hpp>
 #include <modules/i18n/translations.hpp>
+
+#include "IconicAssets.hpp"
 
 #define MORE_ICONS_EVENTS
 #if __has_include(<hiimjustin000.more_icons/MoreIcons.hpp>)
@@ -28,6 +31,8 @@ namespace eclipse::hacks::Player {
     static std::map<IconType, int> s_originalVanilla;          // GameManager value before the first change
     static std::map<IconType, std::string> s_originalCustom;   // More Icons active icon name before the first change
     static std::set<IconType> s_changed;
+    static bool s_colorsChanged = false;
+    static int s_origColor1 = 0, s_origColor2 = 0;
 
     static void setVanilla(IconType type, int id) {
         auto gm = GameManager::get();
@@ -95,6 +100,76 @@ namespace eclipse::hacks::Player {
         s_changed.clear();
         s_originalVanilla.clear();
         s_originalCustom.clear();
+
+        if (s_colorsChanged) {
+            auto gm = GameManager::get();
+            gm->setPlayerColor(s_origColor1);
+            gm->setPlayerColor2(s_origColor2);
+            s_colorsChanged = false;
+        }
+    }
+
+    // ------------------------------------------------------------------ randomiser
+    static std::mt19937& rng() {
+        static std::mt19937 gen{std::random_device{}()};
+        return gen;
+    }
+
+    static void randomiseIcons() {
+        auto gm = GameManager::get();
+
+        struct Entry { IconType type; char const* key; };
+        static constexpr Entry list[] = {
+            {IconType::Cube, "player.iconicrandomiser.cube"},
+            {IconType::Ship, "player.iconicrandomiser.ship"},
+            {IconType::Ball, "player.iconicrandomiser.ball"},
+            {IconType::Ufo, "player.iconicrandomiser.ufo"},
+            {IconType::Wave, "player.iconicrandomiser.wave"},
+            {IconType::Robot, "player.iconicrandomiser.robot"},
+            {IconType::Spider, "player.iconicrandomiser.spider"},
+            {IconType::Swing, "player.iconicrandomiser.swing"},
+        };
+
+        for (auto const& entry : list) {
+            if (!config::get<bool>(entry.key, true)) continue;
+            int count = gm->countForType(entry.type);
+            if (count < 1) continue;
+
+            for (int tries = 0; tries < 80; tries++) {
+                int id = 1 + static_cast<int>(rng()() % static_cast<unsigned>(count));
+                if (!gm->isIconUnlocked(id, entry.type)) continue;
+                applyVanilla(entry.type, id);
+                break;
+            }
+        }
+
+        bool col1 = config::get<bool>("player.iconicrandomiser.col1", true);
+        bool col2 = config::get<bool>("player.iconicrandomiser.col2", true);
+        if (!col1 && !col2) return;
+
+        if (!s_colorsChanged) {
+            s_colorsChanged = true;
+            s_origColor1 = gm->getPlayerColor();
+            s_origColor2 = gm->getPlayerColor2();
+        }
+
+        auto pick = [&](UnlockType type) {
+            for (int tries = 0; tries < 80; tries++) {
+                int id = static_cast<int>(rng()() % 106u);
+                if (gm->isColorUnlocked(id, type)) return id;
+            }
+            return 0;
+        };
+        if (col1) gm->setPlayerColor(pick(UnlockType::Col1));
+        if (col2) gm->setPlayerColor2(pick(UnlockType::Col2));
+
+        if (auto playLayer = utils::get<PlayLayer>()) {
+            for (auto player : {playLayer->m_player1, playLayer->m_player2}) {
+                if (!player) continue;
+                player->setColor(gm->colorForIdx(gm->getPlayerColor()));
+                player->setSecondColor(gm->colorForIdx(gm->getPlayerColor2()));
+            }
+        }
     }
 
     // ------------------------------------------------------------------ popup
@@ -300,6 +375,24 @@ namespace eclipse::hacks::Player {
     };
 
     // ------------------------------------------------------------------ hack + hooks
+    static cocos2d::CCSprite* makeIconicLogo() {
+        auto cache = cocos2d::CCTextureCache::sharedTextureCache();
+        auto texture = cache->textureForKey("eclipse-iconic-btn");
+        if (!texture) {
+            auto image = new cocos2d::CCImage();
+            if (image->initWithImageData(const_cast<unsigned char*>(kIconicBtnPng), kIconicBtnPngSize)) {
+                texture = cache->addUIImage(image, "eclipse-iconic-btn");
+            }
+            image->release();
+        }
+        if (!texture) return nullptr;
+
+        auto sprite = cocos2d::CCSprite::createWithTexture(texture);
+        if (!sprite) return nullptr;
+        sprite->setScale(30.f / sprite->getContentWidth());
+        return sprite;
+    }
+
     class $hack(Iconic) {
         void init() override {
             i18n::addExtra("player.iconic", "Iconic");
@@ -316,6 +409,45 @@ namespace eclipse::hacks::Player {
 
     REGISTER_HACK(Iconic)
 
+    class $hack(IconicRandomiser) {
+        void init() override {
+            static constexpr std::pair<char const*, char const*> options[] = {
+                {"player.iconicrandomiser.ball", "Ball"},
+                {"player.iconicrandomiser.col1", "Colour 1"},
+                {"player.iconicrandomiser.col2", "Colour 2"},
+                {"player.iconicrandomiser.cube", "Cube"},
+                {"player.iconicrandomiser.robot", "Robot"},
+                {"player.iconicrandomiser.ship", "Ship"},
+                {"player.iconicrandomiser.spider", "Spider"},
+                {"player.iconicrandomiser.swing", "Swing"},
+                {"player.iconicrandomiser.ufo", "UFO"},
+                {"player.iconicrandomiser.wave", "Wave"},
+            };
+            for (auto const& [key, title] : options) {
+                i18n::addExtra(key, title);
+                config::setIfEmpty(key, true);
+            }
+            i18n::addExtra("player.iconicrandomiser", "Icon Randomiser");
+            i18n::addExtra(
+                "player.iconicrandomiser.desc",
+                "Picks random unlocked icons and colours every time you restart the level. Choose which ones in the options. Your real icons come back when you leave the level."
+            );
+
+            gui::MenuTab::find("tab.player")->addToggle("player.iconicrandomiser")
+                ->handleKeybinds()
+                ->setDescription()
+                ->addOptions([](auto opts) {
+                    for (auto const& [key, title] : options) {
+                        opts->addToggle(key);
+                    }
+                });
+        }
+
+        [[nodiscard]] const char* getId() const override { return "Icon Randomiser"; }
+    };
+
+    REGISTER_HACK(IconicRandomiser)
+
     class $modify(IconicPauseLayerHook, PauseLayer) {
         void customSetup() override {
             PauseLayer::customSetup();
@@ -331,8 +463,8 @@ namespace eclipse::hacks::Player {
             cube->setSecondColor(gm->colorForIdx(gm->getPlayerColor2()));
             if (auto custom = more_icons::activeIcon(IconType::Cube)) more_icons::updateSimplePlayer(cube, custom);
 
-            // Mega Hack's Iconic logo; falls back to the round cube button if the texture is missing
-            cocos2d::CCNode* sprite = cocos2d::CCSprite::create("iconic_btn.png"_spr);
+            // Mega Hack's Iconic logo (embedded in the mod); falls back to the round cube button
+            cocos2d::CCNode* sprite = makeIconicLogo();
             if (!sprite) sprite = geode::CircleButtonSprite::create(cube, geode::CircleBaseColor::Green, geode::CircleBaseSize::Medium);
             auto button = gui::cocos::createSpriteExtra(sprite, [](auto) {
                 if (auto popup = IconicPopup::create()) popup->show();
@@ -356,9 +488,14 @@ namespace eclipse::hacks::Player {
     };
 
     class $modify(IconicPlayLayerHook, PlayLayer) {
+        void resetLevel() {
+            PlayLayer::resetLevel();
+            if (config::get<bool>("player.iconicrandomiser", false)) randomiseIcons();
+        }
+
         void onExit() override {
             PlayLayer::onExit();
-            if (!s_changed.empty()) restoreIcons();
+            if (!s_changed.empty() || s_colorsChanged) restoreIcons();
         }
     };
 }
