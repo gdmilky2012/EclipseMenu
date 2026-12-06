@@ -2,6 +2,8 @@
 // for Player 1 and Player 2, including the custom icons of the More Icons mod.
 // Everything is put back to what it was when you leave the level.
 #include <algorithm>
+#include <chrono>
+#include <cmath>
 #include <map>
 #include <random>
 #include <string>
@@ -403,6 +405,33 @@ namespace iconic {
         }
         return texture ? cocos2d::CCSprite::createWithTexture(texture) : nullptr;
     }
+
+    // colour modes: 0 normal, 1 RGB, 2 pastel (per player, per colour)
+    static std::string modeKey(bool p2, int which) { return fmt::format("iconic.mode.{}.{}", p2 ? 2 : 1, which); }
+    static int colorMode(bool p2, int which) { return config::get<int>(modeKey(p2, which), 0); }
+
+    static cocos2d::ccColor3B hueColor(float hue, float sat, float val) {
+        hue = hue - std::floor(hue);
+        float h = hue * 6.f;
+        int i = static_cast<int>(h);
+        float f = h - i;
+        float p = val * (1.f - sat), q = val * (1.f - sat * f), t = val * (1.f - sat * (1.f - f));
+        float r = val, g = t, b = p;
+        switch (i % 6) {
+            case 1: r = q; g = val; b = p; break;
+            case 2: r = p; g = val; b = t; break;
+            case 3: r = p; g = q; b = val; break;
+            case 4: r = t; g = p; b = val; break;
+            case 5: r = val; g = p; b = q; break;
+        }
+        return {static_cast<GLubyte>(r * 255), static_cast<GLubyte>(g * 255), static_cast<GLubyte>(b * 255)};
+    }
+
+    static cocos2d::ccColor3B modeColor(int mode, float offset) {
+        static auto start = std::chrono::steady_clock::now();
+        float t = std::chrono::duration<float>(std::chrono::steady_clock::now() - start).count();
+        return mode == 2 ? hueColor(t * 0.15f + offset, 0.35f, 1.f) : hueColor(t * 0.2f + offset, 1.f, 1.f);
+    }
 }
 
     using namespace iconic;
@@ -575,13 +604,13 @@ namespace iconic {
             p2->setPosition({82.f, rowY});
             menu->addChild(p2);
 
-            static constexpr char const* tabNames[] = {"Icons", "Col 1", "Col 2", "Glow"};
-            for (int i = 0; i < 4; i++) {
+            static constexpr char const* tabNames[] = {"Icons", "Col 1", "Col 2", "Glow", "Extra"};
+            for (int i = 0; i < 5; i++) {
                 auto tab = this->makeLabelButton(tabNames[i], 54.f, m_tab == i, [this, i] {
                     m_tab = i;
                     this->later();
                 });
-                tab->setPosition({150.f + i * 66.f, rowY});
+                tab->setPosition({140.f + i * 62.f, rowY});
                 menu->addChild(tab);
             }
 
@@ -596,6 +625,7 @@ namespace iconic {
             }
 
             if (m_tab == 0) this->buildIcons(menu);
+            else if (m_tab == 4) this->buildExtra(menu);
             else this->buildColors(menu);
         }
 
@@ -689,6 +719,37 @@ namespace iconic {
             });
         }
 
+        void buildExtra(cocos2d::CCMenu* menu) {
+            auto gm = GameManager::get();
+            struct Group { char const* title; int count; int current; int id; };
+            Group groups[] = {
+                {"Death Effect", 20, gm->getPlayerDeathEffect(), 0},
+                {"Trail", 7, gm->getPlayerStreak(), 1},
+                {"Dash Effect", 6, gm->getPlayerShipFire(), 2},
+            };
+            float y = H - 128.f;
+            for (auto const& g : groups) {
+                this->addLabel(g.title, {20.f, y}, 0.45f);
+                for (int i = 1; i <= g.count; i++) {
+                    auto sprite = ButtonSprite::create(
+                        std::to_string(i).c_str(), 18, true, "bigFont.fnt",
+                        g.current == i ? "GJ_button_02.png" : "GJ_button_01.png", 20.f, 0.4f
+                    );
+                    int id = g.id;
+                    auto cell = this->makeButton(sprite, [this, id, i] {
+                        auto gm = GameManager::get();
+                        if (id == 0) gm->setPlayerDeathEffect(i);
+                        else if (id == 1) gm->setPlayerStreak(i);
+                        else gm->setPlayerShipFire(i);
+                        this->later();
+                    });
+                    cell->setPosition({40.f + (i - 1) * 22.f, y - 20.f});
+                    menu->addChild(cell);
+                }
+                y -= 56.f;
+            }
+        }
+
         void buildColors(cocos2d::CCMenu* menu) {
             auto gm = GameManager::get();
             int which = m_tab - 1; // 0 = col 1, 1 = col 2, 2 = glow
@@ -698,6 +759,23 @@ namespace iconic {
 
             static constexpr char const* titles[] = {"Colour 1", "Colour 2", "Glow Colour"};
             this->addLabel(titles[which], {20.f, H - 124.f}, 0.45f);
+
+            if (which < 2) {
+                static constexpr char const* modeNames[] = {"Normal", "RGB", "Pastel"};
+                int mode = colorMode(m_p2, which);
+                for (int m = 0; m < 3; m++) {
+                    auto b = this->makeLabelButton(modeNames[m], 52.f, mode == m, [this, which, m] {
+                        config::set(modeKey(m_p2, which), m);
+                        if (m == 0) {
+                            auto c = colorsFor(m_p2);
+                            setColorValue(which, which == 0 ? c.c1 : c.c2, m_p2);
+                        }
+                        this->later();
+                    });
+                    b->setPosition({W - 190.f + m * 58.f, H - 124.f});
+                    menu->addChild(b);
+                }
+            }
 
             for (int i = 0; i < COLOR_COUNT; i++) {
                 bool unlocked = gm->isColorUnlocked(i, unlockType);
@@ -1346,6 +1424,13 @@ namespace iconic {
     class $modify(IconicFxHook, PlayerObject) {
         void update(float dt) override {
             PlayerObject::update(dt);
+            for (int which = 0; which < 2; which++) {
+                int mode = colorMode(m_isSecondPlayer, which);
+                if (mode == 0) continue;
+                auto color = modeColor(mode, which * 0.5f);
+                if (which == 0) this->setColor(color);
+                else this->setSecondColor(color);
+            }
             if (m_dashFireSprite && config::get<bool>("player.switchdashfire", false)) {
                 auto gm = GameManager::get();
                 int index = m_isSecondPlayer ? gm->getPlayerColor() : gm->getPlayerColor2();
