@@ -188,7 +188,7 @@ namespace iconic {
             rememberColors();
             if (which == 0) gm->setPlayerColor(index);
             else if (which == 1) gm->setPlayerColor2(index);
-            else gm->setPlayerGlowColor(index);
+            else gm->m_playerGlowColor = index;
         }
         refreshColors();
     }
@@ -215,7 +215,7 @@ namespace iconic {
             auto gm = GameManager::get();
             gm->setPlayerColor(s_origColor1);
             gm->setPlayerColor2(s_origColor2);
-            gm->setPlayerGlowColor(s_origGlowColor);
+            gm->m_playerGlowColor = s_origGlowColor;
             gm->setPlayerGlow(s_origGlow);
             s_colorsChanged = false;
         }
@@ -795,7 +795,7 @@ namespace iconic {
     };
 
     class $modify(IconicPlayLayerHook, PlayLayer) {
-        void resetLevel() {
+        void resetLevel() override {
             PlayLayer::resetLevel();
             if (config::get<bool>("player.iconicrandomiser", false)) randomise();
         }
