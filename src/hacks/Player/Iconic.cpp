@@ -740,7 +740,7 @@ namespace iconic {
                         auto gm = GameManager::get();
                         if (id == 0) gm->setPlayerDeathEffect(i);
                         else if (id == 1) gm->setPlayerStreak(i);
-                        else gm->setPlayerShipFire(i);
+                        else gm->setPlayerShipStreak(i);
                         this->later();
                     });
                     cell->setPosition({40.f + (i - 1) * 22.f, y - 20.f});
