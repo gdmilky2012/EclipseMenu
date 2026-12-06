@@ -1,21 +1,106 @@
-#include <map>
+#include <algorithm>
 #include <modules/config/config.hpp>
 #include <modules/gui/gui.hpp>
 #include <modules/gui/components/toggle.hpp>
 #include <modules/hack/hack.hpp>
 #include <modules/i18n/translations.hpp>
 
+#include <Geode/ui/Popup.hpp>
+#include <Geode/ui/ScrollLayer.hpp>
 #include <Geode/modify/EndLevelLayer.hpp>
 
 #include "../Player/NoclipStats.hpp"
 
 namespace eclipse::hacks::Global {
+    namespace noclipstats {
+        // merges ranges that touch/overlap and sorts them
+        static std::vector<std::pair<float, float>> mergedRanges() {
+            auto ranges = Player::NoclipStats::ranges();
+            std::sort(ranges.begin(), ranges.end());
+            std::vector<std::pair<float, float>> out;
+            for (auto const& r : ranges) {
+                if (!out.empty() && r.first <= out.back().second + 0.05f) {
+                    out.back().second = std::max(out.back().second, r.second);
+                } else {
+                    out.push_back(r);
+                }
+            }
+            return out;
+        }
+
+        class NoclipPopup : public geode::Popup {
+        protected:
+            bool init() {
+                constexpr float W = 300.f;
+                constexpr float H = 250.f;
+                if (!Popup::init(W, H)) return false;
+                this->setTitle("Noclip");
+
+                auto ranges = mergedRanges();
+
+                // progress bar with the red death ticks
+                constexpr float barW = 240.f;
+                float barX = (W - barW) / 2.f;
+                float barY = H - 70.f;
+                auto back = cocos2d::CCLayerColor::create({0, 0, 0, 160}, barW, 14.f);
+                back->setPosition({barX, barY});
+                m_mainLayer->addChild(back);
+                auto fill = cocos2d::CCLayerColor::create({90, 220, 90, 255}, barW - 4.f, 10.f);
+                fill->setPosition({barX + 2.f, barY + 2.f});
+                m_mainLayer->addChild(fill);
+                for (auto const& [from, to] : ranges) {
+                    float x = barX + 2.f + (barW - 4.f) * std::clamp(from, 0.f, 100.f) / 100.f;
+                    float w = std::max(2.f, (barW - 4.f) * (std::clamp(to, 0.f, 100.f) - std::clamp(from, 0.f, 100.f)) / 100.f);
+                    auto tick = cocos2d::CCLayerColor::create({255, 40, 40, 255}, w, 10.f);
+                    tick->setPosition({x, barY + 2.f});
+                    m_mainLayer->addChild(tick);
+                }
+
+                // list of ranges
+                auto scroll = geode::ScrollLayer::create({barW, 120.f});
+                scroll->setPosition({barX, 28.f});
+                if (ranges.empty()) {
+                    auto none = cocos2d::CCLabelBMFont::create("No deaths", "bigFont.fnt");
+                    none->setScale(0.5f);
+                    none->setPosition({barW / 2.f, 100.f});
+                    scroll->m_contentLayer->addChild(none);
+                } else {
+                    float height = std::max(120.f, ranges.size() * 22.f + 6.f);
+                    scroll->m_contentLayer->setContentSize({barW, height});
+                    for (size_t i = 0; i < ranges.size(); i++) {
+                        auto text = ranges[i].second - ranges[i].first < 0.005f
+                            ? fmt::format("{:.2f}%", ranges[i].first)
+                            : fmt::format("{:.2f}% - {:.2f}%", ranges[i].first, ranges[i].second);
+                        auto label = cocos2d::CCLabelBMFont::create(text.c_str(), "bigFont.fnt");
+                        label->setScale(0.5f);
+                        label->setPosition({barW / 2.f, height - 14.f - i * 22.f});
+                        scroll->m_contentLayer->addChild(label);
+                    }
+                    scroll->m_contentLayer->setPositionY(120.f - height);
+                }
+                m_mainLayer->addChild(scroll);
+                return true;
+            }
+
+        public:
+            static NoclipPopup* create() {
+                auto ret = new NoclipPopup();
+                if (ret->init()) {
+                    ret->autorelease();
+                    return ret;
+                }
+                delete ret;
+                return nullptr;
+            }
+        };
+    }
+
     class $hack(EndscreenNoclipStats) {
         void init() override {
             i18n::addExtra("global.endscreennoclipstats", "Endscreen Noclip Stats");
             i18n::addExtra(
                 "global.endscreennoclipstats.desc",
-                "Shows your noclip accuracy on the level complete screen. Tap it to see how many times and where you died."
+                "Shows your noclip accuracy under the deaths on the level complete screen. Tap it to see where you died."
             );
 
             config::setIfEmpty("global.endscreennoclipstats", true);
@@ -33,49 +118,44 @@ namespace eclipse::hacks::Global {
         void customSetup() override {
             EndLevelLayer::customSetup();
 
-            // only useful when noclip was used
             auto deaths = config::getTemp<int>("noclipDeaths", 0);
             if (!config::get<bool>("player.noclip", false) && deaths <= 0) return;
 
             auto accuracy = config::getTemp<double>("noclipAccuracy", 100.0);
-            auto sprite = ButtonSprite::create(
-                fmt::format("{:.2f}%", accuracy).c_str(), 70, true, "goldFont.fnt", "GJ_button_01.png", 25.f, 0.6f
+
+            // find the "Deaths" label to place the line right under it
+            cocos2d::CCNode* anchor = nullptr;
+            if (m_mainLayer) {
+                for (auto child : geode::cocos::CCArrayExt<cocos2d::CCNode*>(m_mainLayer->getChildren())) {
+                    if (auto label = geode::cast::typeinfo_cast<cocos2d::CCLabelBMFont*>(child)) {
+                        std::string text = label->getString();
+                        if (text.rfind("Deaths", 0) == 0 || text.rfind("Attempts", 0) == 0) anchor = label;
+                    }
+                }
+            }
+
+            auto label = cocos2d::CCLabelBMFont::create(
+                fmt::format("Noclip: {:.2f}%", accuracy).c_str(), "goldFont.fnt"
             );
+            label->setScale(0.6f);
             auto button = CCMenuItemSpriteExtra::create(
-                sprite, this, menu_selector(EndscreenNoclipStatsELLHook::onNoclipStats)
+                label, this, menu_selector(EndscreenNoclipStatsELLHook::onNoclipStats)
             );
             button->setID("noclip-stats-button"_spr);
-            button->setPosition({168.f, 90.f});
 
             auto menu = m_mainLayer->getChildByID("button-menu");
             if (!menu) menu = m_mainLayer->getChildByType<cocos2d::CCMenu>(1);
-            if (menu) menu->addChild(button);
+            if (!menu) return;
+
+            cocos2d::CCPoint world = anchor
+                ? anchor->getParent()->convertToWorldSpace({anchor->getPositionX(), anchor->getPositionY() - 18.f})
+                : m_mainLayer->convertToWorldSpace({m_mainLayer->getContentWidth() / 2.f, m_mainLayer->getContentHeight() / 2.f - 20.f});
+            button->setPosition(menu->convertToNodeSpace(world));
+            menu->addChild(button);
         }
 
         void onNoclipStats(cocos2d::CCObject*) {
-            auto accuracy = config::getTemp<double>("noclipAccuracy", 100.0);
-            auto deaths = config::getTemp<int>("noclipDeaths", 0);
-
-            std::map<int, int> perPercent; // percent -> number of deaths there
-            for (auto percent : Player::NoclipStats::deathPercents()) {
-                perPercent[static_cast<int>(percent)]++;
-            }
-
-            std::string where;
-            for (auto const& [percent, count] : perPercent) {
-                if (!where.empty()) where += ", ";
-                where += count > 1 ? fmt::format("{}% (x{})", percent, count) : fmt::format("{}%", percent);
-            }
-            if (where.empty()) where = "-";
-
-            FLAlertLayer::create(
-                "Noclip Stats",
-                fmt::format(
-                    "<cy>Accuracy:</c> {:.2f}%\n<cr>Deaths:</c> {}\n<cg>Died at:</c> {}",
-                    accuracy, deaths, where
-                ),
-                "OK"
-            )->show();
+            if (auto popup = noclipstats::NoclipPopup::create()) popup->show();
         }
     };
 }

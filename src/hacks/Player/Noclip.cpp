@@ -170,6 +170,7 @@ namespace eclipse::hacks::Player {
             }
             config::setTemp<int>("noclipDeaths", 0);
             NoclipStats::deathPercents().clear();
+            NoclipStats::ranges().clear();
         }
     };
 
@@ -191,11 +192,15 @@ namespace eclipse::hacks::Player {
                     auto deaths = config::getTemp<int>("noclipDeaths", 0);
                     config::setTemp<int>("noclipDeaths", deaths + 1);
                     NoclipStats::deathPercents().push_back(pl->getCurrentPercent());
+                    NoclipStats::ranges().emplace_back(pl->getCurrentPercent(), pl->getCurrentPercent());
                     if (config::get<bool>("player.noclip.deathlimit.toggle", false) && deaths + 1 >= config::get<int>("player.noclip.deathlimit", 0))
                         utils::get<PlayLayer>()->destroyPlayer(m_player1, nullptr);
                 }
             }
 
+            if (fields->m_wouldDieFrame && !NoclipStats::ranges().empty()) {
+                NoclipStats::ranges().back().second = pl->getCurrentPercent();
+            }
             fields->m_deadLastFrame = fields->m_wouldDieFrame;
             fields->m_wouldDieFrame = false;
 
