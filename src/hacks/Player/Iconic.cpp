@@ -9,6 +9,9 @@
 #include <string>
 #include <vector>
 
+#include <cstdlib>
+#include <functional>
+#include <memory>
 #include <modules/config/config.hpp>
 #include <modules/gui/gui.hpp>
 #include <modules/gui/components/toggle.hpp>
@@ -28,6 +31,8 @@
 
 #include <Geode/ui/Notification.hpp>
 #include <Geode/ui/TextInput.hpp>
+#include <Geode/ui/ScrollLayer.hpp>
+#include <Geode/ui/Popup.hpp>
 #include <Geode/modify/PauseLayer.hpp>
 #include <Geode/modify/PlayLayer.hpp>
 #include <Geode/modify/PlayerObject.hpp>
@@ -448,400 +453,6 @@ namespace iconic {
 
     using namespace iconic;
 
-    // ------------------------------------------------------------------ popup
-    class IconicPopup : public geode::Popup {
-    protected:
-        static constexpr float W = 520.f;
-        static constexpr float H = 300.f;
-        static constexpr int VANILLA_PER_PAGE = 36; // 12 x 3
-        static constexpr int CUSTOM_PER_PAGE = 12;  // 1 row
-        static constexpr int COLOR_COUNT = 107;
-
-        bool m_p2 = false;
-        int m_tab = 0; // 0 icons, 1 colour 1, 2 colour 2, 3 glow
-        IconType m_type = IconType::Cube;
-        int m_vanillaPage = 0;
-        int m_customPage = 0;
-        cocos2d::CCNode* m_content = nullptr;
-
-        bool init() {
-            if (!Popup::init(W, H)) return false;
-            this->setID("iconic-popup"_spr);
-            this->refresh();
-            return true;
-        }
-
-        void later() {
-            geode::queueInMainThread([this] { this->refresh(); });
-        }
-
-        // the icon the given player currently uses for a type
-        int currentId(IconType type, bool p2) {
-            if (p2) {
-                auto it = s_p2Icon.find(type);
-                if (it != s_p2Icon.end()) return it->second;
-            }
-            return GameManager::get()->activeIconForType(type);
-        }
-
-        std::string currentCustom(IconType type, bool p2) {
-            if (p2) {
-                if (s_p2Icon.contains(type)) return {};
-                auto it = s_p2Custom.find(type);
-                if (it != s_p2Custom.end()) return it->second;
-            }
-            auto info = more_icons::activeIcon(type);
-            return info ? info->getName() : std::string();
-        }
-
-        SimplePlayer* makeIcon(IconType type, int id, IconInfo* custom, bool p2) {
-            auto gm = GameManager::get();
-            auto player = SimplePlayer::create(0);
-            player->updatePlayerFrame(id, type);
-            auto c = colorsFor(p2);
-            player->setColor(gm->colorForIdx(c.c1));
-            player->setSecondColor(gm->colorForIdx(c.c2));
-            if (c.glow) player->setGlowOutline(gm->colorForIdx(c.glowCol));
-            else player->disableGlowOutline();
-            if (custom) more_icons::updateSimplePlayer(player, custom);
-            return player;
-        }
-
-        void addMark(cocos2d::CCNode* node, float size) {
-            auto mark = cocos2d::CCSprite::createWithSpriteFrameName("GJ_select_001.png");
-            if (!mark) return;
-            mark->setScale(size / mark->getContentWidth());
-            mark->setPosition({node->getContentWidth() / 2, node->getContentHeight() / 2});
-            node->addChild(mark, 5);
-        }
-
-        cocos2d::CCMenuItem* makeButton(cocos2d::CCNode* sprite, Function<void()>&& onClick) {
-            return gui::cocos::createSpriteExtra(sprite, [onClick = std::move(onClick)](auto) mutable { onClick(); });
-        }
-
-        cocos2d::CCMenuItem* makeLabelButton(char const* text, float width, bool selected, Function<void()>&& onClick) {
-            auto sprite = ButtonSprite::create(
-                text, static_cast<int>(width), true, "bigFont.fnt",
-                selected ? "GJ_button_02.png" : "GJ_button_01.png", 22.f, 0.5f
-            );
-            return this->makeButton(sprite, std::move(onClick));
-        }
-
-        void addPager(cocos2d::CCMenu* menu, float y, int page, int pages, Function<void(int)>&& setPage) {
-            if (pages <= 1) return;
-            auto shared = std::make_shared<Function<void(int)>>(std::move(setPage));
-
-            auto left = cocos2d::CCSprite::createWithSpriteFrameName("GJ_arrow_01_001.png");
-            left->setScale(0.5f);
-            auto leftBtn = this->makeButton(left, [shared, page, pages] { (*shared)((page + pages - 1) % pages); });
-            leftBtn->setPosition({24.f, y});
-            menu->addChild(leftBtn);
-
-            auto right = cocos2d::CCSprite::createWithSpriteFrameName("GJ_arrow_01_001.png");
-            right->setScale(0.5f);
-            right->setFlipX(true);
-            auto rightBtn = this->makeButton(right, [shared, page, pages] { (*shared)((page + 1) % pages); });
-            rightBtn->setPosition({W - 24.f, y});
-            menu->addChild(rightBtn);
-        }
-
-        cocos2d::CCLabelBMFont* addLabel(char const* text, cocos2d::CCPoint pos, float scale, bool left = true) {
-            auto label = cocos2d::CCLabelBMFont::create(text, "goldFont.fnt");
-            label->setScale(scale);
-            label->setAnchorPoint({left ? 0.f : 1.f, 0.5f});
-            label->setPosition(pos);
-            m_content->addChild(label);
-            return label;
-        }
-
-        void refresh() {
-            if (m_content) m_content->removeFromParentAndCleanup(true);
-
-            m_content = cocos2d::CCNode::create();
-            m_content->setContentSize({W, H});
-            m_content->setAnchorPoint({0.f, 0.f});
-            m_content->setPosition({0.f, 0.f});
-            m_mainLayer->addChild(m_content);
-
-            auto menu = cocos2d::CCMenu::create();
-            menu->setContentSize({W, H});
-            menu->setAnchorPoint({0.f, 0.f});
-            menu->setPosition({0.f, 0.f});
-            m_content->addChild(menu);
-
-            auto gm = GameManager::get();
-
-            // ---- top strip: every gamemode with the icon in use (like Mega Hack)
-            auto strip = cocos2d::CCLayerColor::create({30, 110, 200, 200}, W - 30.f, 62.f);
-            strip->setPosition({15.f, H - 82.f});
-            m_content->addChild(strip, -1);
-            auto ground = cocos2d::CCLayerColor::create({60, 190, 255, 255}, W - 30.f, 14.f);
-            ground->setPosition({15.f, H - 82.f});
-            m_content->addChild(ground, -1);
-
-            float x = 52.f;
-            for (auto type : kTypes) {
-                int id = this->currentId(type, m_p2);
-                auto name = this->currentCustom(type, m_p2);
-                IconInfo* custom = name.empty() ? nullptr : more_icons::getIcon(name, type);
-
-                auto icon = this->makeIcon(type, id, custom, m_p2);
-                icon->setScale(0.9f);
-                auto button = this->makeButton(icon, [this, type] {
-                    m_type = type;
-                    m_vanillaPage = 0;
-                    m_customPage = 0;
-                    this->later();
-                });
-                button->setPosition({x, H - 56.f});
-                menu->addChild(button);
-
-                if (type == m_type) {
-                    auto mark = cocos2d::CCSprite::createWithSpriteFrameName("GJ_select_001.png");
-                    if (mark) {
-                        mark->setScale(46.f / mark->getContentWidth());
-                        mark->setPosition({x, H - 56.f});
-                        m_content->addChild(mark, 3);
-                    }
-                }
-                x += 54.f;
-            }
-
-            // ---- player + tabs row
-            float rowY = H - 100.f;
-            auto p1 = this->makeLabelButton("P1", 30.f, !m_p2, [this] { m_p2 = false; this->later(); });
-            p1->setPosition({38.f, rowY});
-            menu->addChild(p1);
-            auto p2 = this->makeLabelButton("P2", 30.f, m_p2, [this] { m_p2 = true; this->later(); });
-            p2->setPosition({82.f, rowY});
-            menu->addChild(p2);
-
-            static constexpr char const* tabNames[] = {"Icons", "Col 1", "Col 2", "Glow", "Extra"};
-            for (int i = 0; i < 5; i++) {
-                auto tab = this->makeLabelButton(tabNames[i], 54.f, m_tab == i, [this, i] {
-                    m_tab = i;
-                    this->later();
-                });
-                tab->setPosition({140.f + i * 62.f, rowY});
-                menu->addChild(tab);
-            }
-
-            if (m_tab == 3) {
-                bool glowOn = colorsFor(m_p2).glow;
-                auto toggle = this->makeLabelButton(glowOn ? "Glow: On" : "Glow: Off", 62.f, glowOn, [this, glowOn] {
-                    setGlow(!glowOn, m_p2);
-                    this->later();
-                });
-                toggle->setPosition({W - 62.f, rowY});
-                menu->addChild(toggle);
-            }
-
-            if (m_tab == 0) this->buildIcons(menu);
-            else if (m_tab == 4) this->buildExtra(menu);
-            else this->buildColors(menu);
-        }
-
-        void buildIcons(cocos2d::CCMenu* menu) {
-            auto gm = GameManager::get();
-            auto type = m_type;
-            int selectedVanilla = this->currentId(type, m_p2);
-            auto selectedCustom = this->currentCustom(type, m_p2);
-
-            // ---- vanilla icons
-            this->addLabel("Vanilla", {20.f, H - 124.f}, 0.45f);
-
-            int vanillaCount = std::max(1, gm->countForType(type));
-            int vanillaPages = (vanillaCount + VANILLA_PER_PAGE - 1) / VANILLA_PER_PAGE;
-            m_vanillaPage = std::clamp(m_vanillaPage, 0, vanillaPages - 1);
-            if (vanillaPages > 1) {
-                this->addLabel(fmt::format("{}/{}", m_vanillaPage + 1, vanillaPages).c_str(), {W - 20.f, H - 124.f}, 0.35f, false);
-            }
-
-            for (int i = 0; i < VANILLA_PER_PAGE; i++) {
-                int id = m_vanillaPage * VANILLA_PER_PAGE + i + 1;
-                if (id > vanillaCount) break;
-
-                bool unlocked = gm->isIconUnlocked(id, type);
-                auto icon = this->makeIcon(type, id, nullptr, m_p2);
-                icon->setScale(0.75f);
-                if (!unlocked) icon->setOpacity(90);
-                if (selectedCustom.empty() && selectedVanilla == id) this->addMark(icon, icon->getContentWidth() * 1.5f);
-
-                auto cell = this->makeButton(icon, [this, type, id, unlocked] {
-                    if (!unlocked) return;
-                    if (m_p2) applyP2Vanilla(type, id);
-                    else applyVanilla(type, id);
-                    this->later();
-                });
-                cell->setPosition({62.f + (i % 12) * 36.f, H - 148.f - (i / 12) * 34.f});
-                menu->addChild(cell);
-            }
-            this->addPager(menu, H - 183.f, m_vanillaPage, vanillaPages, [this](int page) {
-                m_vanillaPage = page;
-                this->later();
-            });
-
-            // ---- More Icons (new icons below)
-            this->addLabel("More Icons", {20.f, 60.f}, 0.45f);
-
-            auto customIcons = more_icons::getIcons(type);
-            if (!customIcons || customIcons->empty()) {
-                auto none = cocos2d::CCLabelBMFont::create(
-                    geode::Loader::get()->isModLoaded("hiimjustin000.more_icons")
-                        ? "No custom icons for this type"
-                        : "Install the More Icons mod to see custom icons here",
-                    "chatFont.fnt"
-                );
-                none->setScale(0.8f);
-                none->setPosition({W / 2, 30.f});
-                m_content->addChild(none);
-                return;
-            }
-
-            int customCount = static_cast<int>(customIcons->size());
-            int customPages = (customCount + CUSTOM_PER_PAGE - 1) / CUSTOM_PER_PAGE;
-            m_customPage = std::clamp(m_customPage, 0, customPages - 1);
-            if (customPages > 1) {
-                this->addLabel(fmt::format("{}/{}", m_customPage + 1, customPages).c_str(), {W - 20.f, 60.f}, 0.35f, false);
-            }
-
-            for (int i = 0; i < CUSTOM_PER_PAGE; i++) {
-                int index = m_customPage * CUSTOM_PER_PAGE + i;
-                if (index >= customCount) break;
-
-                auto info = &(*customIcons)[index];
-                auto icon = this->makeIcon(type, 1, info, m_p2);
-                icon->setScale(0.75f);
-                auto name = info->getName();
-                if (selectedCustom == name) this->addMark(icon, icon->getContentWidth() * 1.5f);
-
-                auto cell = this->makeButton(icon, [this, type, name] {
-                    auto found = more_icons::getIcon(name, type);
-                    if (!found) return;
-                    if (m_p2) applyP2Custom(type, found);
-                    else applyCustom(type, found);
-                    this->later();
-                });
-                cell->setPosition({62.f + i * 36.f, 32.f});
-                menu->addChild(cell);
-            }
-            this->addPager(menu, 32.f, m_customPage, customPages, [this](int page) {
-                m_customPage = page;
-                this->later();
-            });
-        }
-
-        void buildExtra(cocos2d::CCMenu* menu) {
-            auto gm = GameManager::get();
-            struct Group { char const* title; int count; int current; int id; };
-            Group groups[] = {
-                {"Death Effect", 20, gm->getPlayerDeathEffect(), 0},
-                {"Trail", 7, gm->getPlayerStreak(), 1},
-                {"Dash Effect", 6, gm->getPlayerShipFire(), 2},
-            };
-            float y = H - 128.f;
-            for (auto const& g : groups) {
-                this->addLabel(g.title, {20.f, y}, 0.45f);
-                for (int i = 1; i <= g.count; i++) {
-                    auto sprite = ButtonSprite::create(
-                        std::to_string(i).c_str(), 18, true, "bigFont.fnt",
-                        g.current == i ? "GJ_button_02.png" : "GJ_button_01.png", 20.f, 0.4f
-                    );
-                    int id = g.id;
-                    auto cell = this->makeButton(sprite, [this, id, i] {
-                        auto gm = GameManager::get();
-                        if (id == 0) gm->setPlayerDeathEffect(i);
-                        else if (id == 1) gm->setPlayerStreak(i);
-                        else gm->setPlayerShipStreak(i);
-                        this->later();
-                    });
-                    cell->setPosition({40.f + (i - 1) * 22.f, y - 20.f});
-                    menu->addChild(cell);
-                }
-                y -= 56.f;
-            }
-        }
-
-        void buildColors(cocos2d::CCMenu* menu) {
-            auto gm = GameManager::get();
-            int which = m_tab - 1; // 0 = col 1, 1 = col 2, 2 = glow
-            auto current = colorsFor(m_p2);
-            int selected = which == 0 ? current.c1 : (which == 1 ? current.c2 : current.glowCol);
-            UnlockType unlockType = which == 0 ? UnlockType::Col1 : UnlockType::Col2;
-
-            static constexpr char const* titles[] = {"Colour 1", "Colour 2", "Glow Colour"};
-            this->addLabel(titles[which], {20.f, H - 124.f}, 0.45f);
-
-            if (which < 2) {
-                static constexpr char const* modeNames[] = {"Normal", "RGB", "Pastel"};
-                int mode = colorMode(m_p2, which);
-                for (int m = 0; m < 3; m++) {
-                    auto b = this->makeLabelButton(modeNames[m], 52.f, mode == m, [this, which, m] {
-                        config::set(modeKey(m_p2, which), m);
-                        if (m == 0) {
-                            auto c = colorsFor(m_p2);
-                            setColorValue(which, which == 0 ? c.c1 : c.c2, m_p2);
-                        }
-                        this->later();
-                    });
-                    b->setPosition({W - 190.f + m * 58.f, H - 124.f});
-                    menu->addChild(b);
-                }
-            }
-
-            for (int i = 0; i < COLOR_COUNT; i++) {
-                bool unlocked = gm->isColorUnlocked(i, unlockType);
-
-                auto swatch = cocos2d::CCSprite::createWithSpriteFrameName("playerSquare_001.png");
-                if (!swatch) swatch = cocos2d::CCSprite::createWithSpriteFrameName("square02_001.png");
-                if (!swatch) continue;
-                swatch->setColor(gm->colorForIdx(i));
-                swatch->setScale(17.f / swatch->getContentWidth());
-                if (!unlocked) swatch->setOpacity(70);
-
-                // the mark is added after scaling so it keeps the swatch size
-                if (i == selected) {
-                    auto mark = cocos2d::CCSprite::createWithSpriteFrameName("GJ_select_001.png");
-                    if (mark) {
-                        mark->setScale(1.5f);
-                        mark->setPosition({swatch->getContentWidth() / 2, swatch->getContentHeight() / 2});
-                        swatch->addChild(mark, 5);
-                    }
-                }
-
-                auto cell = this->makeButton(swatch, [this, which, i, unlocked] {
-                    if (!unlocked) return;
-                    setColorValue(which, i, m_p2);
-                    this->later();
-                });
-                cell->setPosition({33.f + (i % 25) * 19.f, H - 150.f - (i / 25) * 22.f});
-                menu->addChild(cell);
-            }
-
-            // preview of the result
-            auto gmType = m_type;
-            auto name = this->currentCustom(gmType, m_p2);
-            IconInfo* custom = name.empty() ? nullptr : more_icons::getIcon(name, gmType);
-            auto preview = this->makeIcon(gmType, this->currentId(gmType, m_p2), custom, m_p2);
-            preview->setScale(1.4f);
-            preview->setPosition({W / 2, 40.f});
-            m_content->addChild(preview);
-        }
-
-    public:
-        static IconicPopup* create(IconType type = IconType::Cube, bool p2 = false) {
-            auto ret = new IconicPopup();
-            ret->m_type = type;
-            ret->m_p2 = p2;
-            if (ret->init()) {
-                ret->autorelease();
-                return ret;
-            }
-            delete ret;
-            return nullptr;
-        }
-    };
-
     // ------------------------------------------------------------------ saved icon sets
     struct SetData {
         std::vector<std::pair<int, std::string>> icons;
@@ -1037,378 +648,7 @@ namespace iconic {
         }
     };
 
-    // ------------------------------------------------------------------ Iconic window (like Mega Hack)
-    static bool cfgOn(std::string const& key) { return config::get<bool>(key, false); }
-
-    class IconicMenu : public geode::Popup {
-    protected:
-        enum class Kind { Toggle, Soon, Icons, Colours, Settings, Save, Load, Clear };
-        struct Item {
-            std::string key;
-            std::string label;
-            Kind kind = Kind::Toggle;
-        };
-
-        static constexpr float W = 600.f;
-        static constexpr float H = 290.f;
-
-        int m_tab = 0;
-        bool m_p2 = false;
-        bool m_list = false;
-        bool m_settings = false;
-        std::string m_title;
-        std::vector<Item> m_items;
-        cocos2d::CCNode* m_content = nullptr;
-
-        static std::vector<std::pair<std::string, std::vector<Item>>> sections() {
-            return {
-                {"Iconic", {
-                    {"", "Indicator Dot", Kind::Soon},
-                    {"", "Vanilla Progress Bar", Kind::Soon},
-                }},
-                {"Randomiser", {
-                    {"player.iconicrandomiser", "Icon Randomiser"},
-                    {"", "Icons", Kind::Icons},
-                    {"", "Colours", Kind::Colours},
-                }},
-                {"General", {
-                    {"bypass.unlockicons", "Unlock Icons"},
-                    {"", "Default Mini Icon", Kind::Soon},
-                    {"", "Frozen Animations", Kind::Soon},
-                    {"", "Player 1 On Top", Kind::Soon},
-                    {"", "Player On Top", Kind::Soon},
-                }},
-                {"Effects", {
-                    {"player.nodashfire", "No Dash Fire"},
-                    {"player.nodeatheffect", "No Death Effect"},
-                    {"player.noghosttrail", "No Ghost Trail"},
-                    {"player.novehicleparticles", "No Particles"},
-                    {"player.norespawnflash", "No Respawn Flash"},
-                    {"player.nospiderdash", "No Spider Dash"},
-                    {"player.notrail", "No Trail"},
-                    {"player.alwaystrail", "Trail Always On"},
-                    {"player.switchdashfire", "Switch Dash Fire"},
-                    {"", "Switch Spider Dash", Kind::Soon},
-                }},
-                {"Wave", {
-                    {"", "No Wave Pulse", Kind::Soon},
-                    {"player.nowavetrail", "No Wave Trail"},
-                    {"player.nowavetrailbehind", "No Trail Behind Wave"},
-                    {"player.solidwavetrail", "Solid Wave Trail"},
-                    {"", "Switch Wave Trail", Kind::Soon},
-                }},
-                {"More", {
-                    {"", "Save Icon Set", Kind::Save},
-                    {"", "Load Icon Set", Kind::Load},
-                    {"", "Clear Icon Sets", Kind::Clear},
-                    {"player.iconicrandomiser.consecutive", "Consecutive Repeat"},
-                }},
-            };
-        }
-
-        bool init() {
-            if (!Popup::init(W, H)) return false;
-            this->setID("iconic-menu-popup"_spr);
-
-            // dark grey panel like Mega Hack
-            auto bg = cocos2d::extension::CCScale9Sprite::create("square02b_001.png");
-            bg->setContentSize({W - 14.f, H - 14.f});
-            bg->setColor({70, 70, 70});
-            bg->setPosition({W / 2, H / 2});
-            m_mainLayer->addChild(bg);
-
-            this->refresh();
-            return true;
-        }
-
-        void later() {
-            geode::queueInMainThread([this] { this->refresh(); });
-        }
-
-        void openList(char const* title, std::vector<Item> items, bool settings = false) {
-            auto popup = new IconicMenu();
-            popup->m_list = true;
-            popup->m_settings = settings;
-            popup->m_title = title;
-            popup->m_items = std::move(items);
-            if (popup->init()) {
-                popup->autorelease();
-                popup->show();
-            } else {
-                delete popup;
-            }
-        }
-
-        void onItem(Item const& item) {
-            switch (item.kind) {
-                case Kind::Toggle:
-                    config::set(item.key, !cfgOn(item.key));
-                    this->later();
-                    break;
-                case Kind::Soon:
-                    geode::Notification::create(item.label + ": not available yet", geode::NotificationIcon::Info)->show();
-                    break;
-                case Kind::Icons:
-                    this->openList("Randomised Icons", {
-                        {"player.iconicrandomiser.cube", "Cube"}, {"player.iconicrandomiser.ship", "Ship"},
-                        {"player.iconicrandomiser.ball", "Ball"}, {"player.iconicrandomiser.ufo", "UFO"},
-                        {"player.iconicrandomiser.wave", "Wave"}, {"player.iconicrandomiser.robot", "Robot"},
-                        {"player.iconicrandomiser.spider", "Spider"}, {"player.iconicrandomiser.swing", "Swing"},
-                    });
-                    break;
-                case Kind::Colours:
-                    this->openList("Randomised Colours", {
-                        {"player.iconicrandomiser.col1", "Colour 1"}, {"player.iconicrandomiser.col2", "Colour 2"},
-                    });
-                    break;
-                case Kind::Settings:
-                    this->openList("Randomiser Settings", {
-                        {"player.iconicrandomiser.sets", "Icon Set Randomiser"},
-                    }, true);
-                    break;
-                case Kind::Save:
-                    saveCurrentSet();
-                    geode::Notification::create(fmt::format("Icon set {} saved", setCount()), geode::NotificationIcon::Success)->show();
-                    break;
-                case Kind::Load:
-                    if (auto popup = IconicSetsPopup::create()) popup->show();
-                    break;
-                case Kind::Clear:
-                    clearSets();
-                    geode::Notification::create("Icon sets cleared", geode::NotificationIcon::Info)->show();
-                    break;
-            }
-        }
-
-        cocos2d::CCMenuItem* makeButton(cocos2d::CCNode* sprite, Function<void()>&& onClick) {
-            return gui::cocos::createSpriteExtra(sprite, [onClick = std::move(onClick)](auto) mutable { onClick(); });
-        }
-
-        cocos2d::CCMenuItem* itemButton(Item const& item, float width) {
-            bool on = item.kind == Kind::Toggle && cfgOn(item.key);
-            auto sprite = ButtonSprite::create(
-                item.label.c_str(), static_cast<int>(width), true, "bigFont.fnt",
-                on ? "GJ_button_01.png" : "GJ_button_04.png", 30.f, 0.5f
-            );
-            if (!on) {
-                // blue-grey like the Mega Hack buttons
-                sprite->setColor({200, 212, 255});
-            }
-            if (item.kind == Kind::Soon) sprite->setOpacity(150);
-            return this->makeButton(sprite, [this, item] { this->onItem(item); });
-        }
-
-        void buildStrip(cocos2d::CCMenu* menu) {
-            auto strip = cocos2d::CCLayerColor::create({60, 140, 255, 255}, W - 30.f, 62.f);
-            strip->setPosition({15.f, H - 82.f});
-            m_content->addChild(strip, -1);
-            auto ground = cocos2d::CCLayerColor::create({50, 190, 255, 255}, W - 30.f, 14.f);
-            ground->setPosition({15.f, H - 82.f});
-            m_content->addChild(ground, -1);
-
-            auto gm = GameManager::get();
-            auto c = colorsFor(m_p2);
-            float x = 50.f;
-            for (auto type : kTypes) {
-                int id = gm->activeIconForType(type);
-                std::string name;
-                if (auto info = more_icons::activeIcon(type)) name = info->getName();
-                if (m_p2) {
-                    if (auto it = s_p2Icon.find(type); it != s_p2Icon.end()) {
-                        id = it->second;
-                        name.clear();
-                    } else if (auto it2 = s_p2Custom.find(type); it2 != s_p2Custom.end()) {
-                        name = it2->second;
-                    }
-                }
-                IconInfo* custom = name.empty() ? nullptr : more_icons::getIcon(name, type);
-
-                auto icon = SimplePlayer::create(0);
-                icon->updatePlayerFrame(id, type);
-                icon->setColor(gm->colorForIdx(c.c1));
-                icon->setSecondColor(gm->colorForIdx(c.c2));
-                if (c.glow) icon->setGlowOutline(gm->colorForIdx(c.glowCol));
-                else icon->disableGlowOutline();
-                if (custom) more_icons::updateSimplePlayer(icon, custom);
-                icon->setScale(0.9f);
-
-                auto button = this->makeButton(icon, [type, p2 = m_p2] {
-                    if (auto popup = IconicPopup::create(type, p2)) popup->show();
-                });
-                button->setPosition({x, H - 56.f});
-                menu->addChild(button);
-                x += 46.f;
-            }
-
-            // Mega Hack circle buttons: ghost trail, particles, swap colours
-            struct Circle { char const* key; unsigned char const* data; int size; std::string cfg; bool invert; };
-            Circle circles[] = {
-                {"eclipse-iconic-ghost", kIconicGhostPng, kIconicGhostPngSize, "player.noghosttrail", true},
-                {"eclipse-iconic-particles", kIconicParticlesPng, kIconicParticlesPngSize, "player.novehicleparticles", true},
-            };
-            float cx = 462.f;
-            for (auto const& c : circles) {
-                if (auto sprite = makeTex(c.key, c.data, c.size)) {
-                    sprite->setScale(34.f / sprite->getContentWidth());
-                    bool off = cfgOn(c.cfg);
-                    if (off) sprite->setOpacity(110);
-                    auto cfg = c.cfg;
-                    auto btn = this->makeButton(sprite, [this, cfg] {
-                        config::set(cfg, !cfgOn(cfg));
-                        this->later();
-                    });
-                    btn->setPosition({cx, H - 56.f});
-                    menu->addChild(btn);
-                }
-                cx += 38.f;
-            }
-            {
-                bool swapped = config::get<bool>("iconic.swapcolors", false);
-                auto sprite = swapped ? makeTex("eclipse-iconic-sdcon", kIconicSdcOnPng, kIconicSdcOnPngSize)
-                                      : makeTex("eclipse-iconic-sdcoff", kIconicSdcOffPng, kIconicSdcOffPngSize);
-                if (sprite) {
-                    sprite->setScale(34.f / sprite->getContentWidth());
-                    auto btn = this->makeButton(sprite, [this, swapped] {
-                        // swap the two colours of both players
-                        auto c1 = colorsFor(false);
-                        auto c2 = colorsFor(true);
-                        setColorValue(0, c1.c2, false);
-                        setColorValue(1, c1.c1, false);
-                        setColorValue(0, c2.c2, true);
-                        setColorValue(1, c2.c1, true);
-                        config::set("iconic.swapcolors", !swapped);
-                        this->later();
-                    });
-                    btn->setPosition({cx, H - 56.f});
-                    menu->addChild(btn);
-                }
-            }
-
-            // "1" / "2": switches the whole window between Player 1 and Player 2
-            auto toggle = ButtonSprite::create(m_p2 ? "2" : "1", 22, true, "goldFont.fnt", "GJ_button_04.png", 26.f, 0.7f);
-            auto toggleBtn = this->makeButton(toggle, [this] {
-                m_p2 = !m_p2;
-                this->later();
-            });
-            toggleBtn->setPosition({W - 34.f, H - 56.f});
-            menu->addChild(toggleBtn);
-        }
-
-        void refresh() {
-            if (m_content) m_content->removeFromParentAndCleanup(true);
-
-            m_content = cocos2d::CCNode::create();
-            m_content->setContentSize({W, H});
-            m_content->setAnchorPoint({0.f, 0.f});
-            m_content->setPosition({0.f, 0.f});
-            m_mainLayer->addChild(m_content);
-
-            auto menu = cocos2d::CCMenu::create();
-            menu->setContentSize({W, H});
-            menu->setAnchorPoint({0.f, 0.f});
-            menu->setPosition({0.f, 0.f});
-            m_content->addChild(menu);
-
-            if (m_list) {
-                auto title = cocos2d::CCLabelBMFont::create(m_title.c_str(), "bigFont.fnt");
-                title->setScale(0.7f);
-                title->setPosition({W / 2, H - 32.f});
-                m_content->addChild(title);
-
-                float y = H - 90.f;
-                for (size_t i = 0; i < m_items.size(); i++) {
-                    auto button = this->itemButton(m_items[i], 170.f);
-                    button->setPosition({W / 2 + (i % 2 == 0 ? -95.f : 95.f), y - (i / 2) * 38.f});
-                    menu->addChild(button);
-                }
-
-                if (m_settings) {
-                    auto label = cocos2d::CCLabelBMFont::create("Attempts To Enable Icon Randomiser", "bigFont.fnt");
-                    label->setScale(0.42f);
-                    label->setPosition({W / 2, 130.f});
-                    m_content->addChild(label);
-
-                    auto hint = cocos2d::CCLabelBMFont::create("Empty = every attempt", "chatFont.fnt");
-                    hint->setScale(0.7f);
-                    hint->setPosition({W / 2, 112.f});
-                    m_content->addChild(hint);
-
-                    auto input = geode::TextInput::create(120.f, "every attempt");
-                    input->setFilter("0123456789");
-                    input->setMaxCharCount(7);
-                    int current = config::get<int>("player.iconicrandomiser.attempts", 0);
-                    input->setString(current > 0 ? std::to_string(current) : std::string());
-                    input->setCallback([](std::string const& text) {
-                        config::set("player.iconicrandomiser.attempts", text.empty() ? 0 : std::atoi(text.c_str()));
-                    });
-                    input->setPosition({W / 2, 80.f});
-                    m_mainLayer->addChild(input);
-                }
-                return;
-            }
-
-            this->buildStrip(menu);
-
-            auto all = sections();
-            for (int i = 0; i < static_cast<int>(all.size()); i++) {
-                auto sprite = ButtonSprite::create(
-                    all[i].first.c_str(), 100, true, "bigFont.fnt",
-                    m_tab == i ? "GJ_button_02.png" : "GJ_button_01.png", 26.f, 0.5f
-                );
-                auto tab = this->makeButton(sprite, [this, i] {
-                    m_tab = i;
-                    this->later();
-                });
-                tab->setPosition({78.f, H - 110.f - i * 30.f});
-                menu->addChild(tab);
-            }
-
-            auto const& items = all[m_tab].second;
-            auto heading = cocos2d::CCLabelBMFont::create(all[m_tab].first.c_str(), "bigFont.fnt");
-            heading->setScale(0.7f);
-            heading->setPosition({355.f, H - 104.f});
-            m_content->addChild(heading);
-
-            for (size_t i = 0; i < items.size(); i++) {
-                float x = 205.f + (i % 3) * 165.f;
-                float y = H - 138.f - (i / 3) * 36.f;
-                bool randomiser = items[i].key == "player.iconicrandomiser";
-
-                auto button = this->itemButton(items[i], randomiser ? 118.f : 150.f);
-                button->setPosition({randomiser ? x - 16.f : x, y});
-                menu->addChild(button);
-
-                if (randomiser) {
-                    // settings button right next to the Icon Randomiser button
-                    auto gear = ButtonSprite::create("Set", 26, true, "bigFont.fnt", "GJ_button_04.png", 30.f, 0.45f);
-                    gear->setColor({200, 212, 255});
-                    auto gearBtn = this->makeButton(gear, [this] { this->onItem({"", "Settings", Kind::Settings}); });
-                    gearBtn->setPosition({x + 72.f, y});
-                    menu->addChild(gearBtn);
-                }
-            }
-
-            if (all[m_tab].first == "More") {
-                auto hint = cocos2d::CCLabelBMFont::create(
-                    "Consecutive Repeat: on = the same icon set is never picked twice in a row.", "chatFont.fnt"
-                );
-                hint->setScale(0.62f);
-                hint->setPosition({355.f, 60.f});
-                m_content->addChild(hint);
-            }
-        }
-
-    public:
-        static IconicMenu* create() {
-            auto ret = new IconicMenu();
-            if (ret->init()) {
-                ret->autorelease();
-                return ret;
-            }
-            delete ret;
-            return nullptr;
-        }
-    };
+    #include "IconicWindow.hpp"
 
     // ------------------------------------------------------------------ hack + hooks
     class $hack(Iconic) {
@@ -1480,17 +720,44 @@ namespace iconic {
     class $modify(IconicFxHook, PlayerObject) {
         void update(float dt) override {
             PlayerObject::update(dt);
+            auto gm = GameManager::get();
+            bool p2 = m_isSecondPlayer;
             for (int which = 0; which < 2; which++) {
-                int mode = colorMode(m_isSecondPlayer, which);
+                int mode = colorMode(p2, which);
                 if (mode == 0) continue;
-                auto color = modeColor(mode, which * 0.5f);
+                cocos2d::ccColor3B color;
+                if (mode == 3) {
+                    int packed = config::get<int>(fmt::format("iconic.custom.{}.{}", p2 ? 2 : 1, which), 0);
+                    color = {static_cast<GLubyte>((packed >> 16) & 255), static_cast<GLubyte>((packed >> 8) & 255), static_cast<GLubyte>(packed & 255)};
+                } else if (mode == 4 || mode == 5) {
+                    auto c = colorsFor(p2);
+                    std::vector<cocos2d::ccColor3B> stops = {gm->colorForIdx(c.c1), gm->colorForIdx(c.c2)};
+                    if (mode == 5) stops.push_back(gm->colorForIdx(c.glowCol));
+                    static auto start = std::chrono::steady_clock::now();
+                    float t = std::chrono::duration<float>(std::chrono::steady_clock::now() - start).count() * 0.6f;
+                    float pos = std::fmod(t, static_cast<float>(stops.size()));
+                    size_t i = static_cast<size_t>(pos);
+                    float f = pos - static_cast<float>(i);
+                    auto a = stops[i % stops.size()];
+                    auto b = stops[(i + 1) % stops.size()];
+                    color = {static_cast<GLubyte>(a.r + (b.r - a.r) * f), static_cast<GLubyte>(a.g + (b.g - a.g) * f), static_cast<GLubyte>(a.b + (b.b - a.b) * f)};
+                } else {
+                    color = modeColor(mode, which * 0.5f);
+                }
                 if (which == 0) this->setColor(color);
                 else this->setSecondColor(color);
             }
-            if (m_dashFireSprite && config::get<bool>("player.switchdashfire", false)) {
-                auto gm = GameManager::get();
-                int index = m_isSecondPlayer ? gm->getPlayerColor() : gm->getPlayerColor2();
-                m_dashFireSprite->setColor(gm->colorForIdx(index));
+
+            int trailCol = config::get<int>(fmt::format("iconic.pal.Trail Col.{}", p2 ? 2 : 1), -1);
+            if (trailCol >= 0 && m_regularTrail) m_regularTrail->setColor(gm->colorForIdx(trailCol));
+
+            if (m_dashFireSprite) {
+                int dashCol = config::get<int>(fmt::format("iconic.pal.Dash Effect.{}", p2 ? 2 : 1), -1);
+                if (dashCol >= 0) m_dashFireSprite->setColor(gm->colorForIdx(dashCol));
+                if (config::get<bool>("player.switchdashfire", false)) {
+                    int index = p2 ? gm->getPlayerColor() : gm->getPlayerColor2();
+                    m_dashFireSprite->setColor(gm->colorForIdx(index));
+                }
             }
         }
     };
@@ -1568,7 +835,7 @@ namespace iconic {
             }
 
             auto button = gui::cocos::createSpriteExtra(sprite, [](auto) {
-                if (auto popup = IconicMenu::create()) popup->show();
+                if (auto popup = iconicui::Menu::create()) popup->show();
             });
             button->setID("iconic-button"_spr);
 
