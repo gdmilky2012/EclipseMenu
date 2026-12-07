@@ -17,6 +17,7 @@
 #include <modules/i18n/translations.hpp>
 
 #include "IconicAssets.hpp"
+#include "IconicAssets2.hpp"
 
 #define MORE_ICONS_EVENTS
 #if __has_include(<hiimjustin000.more_icons/MoreIcons.hpp>)
@@ -401,6 +402,17 @@ namespace iconic {
             if (image->initWithImageData(const_cast<unsigned char*>(kIconicBtnPng), kIconicBtnPngSize)) {
                 texture = cache->addUIImage(image, "eclipse-iconic-btn");
             }
+            image->release();
+        }
+        return texture ? cocos2d::CCSprite::createWithTexture(texture) : nullptr;
+    }
+
+    static cocos2d::CCSprite* makeTex(char const* key, unsigned char const* data, int size) {
+        auto cache = cocos2d::CCTextureCache::sharedTextureCache();
+        auto texture = cache->textureForKey(key);
+        if (!texture) {
+            auto image = new cocos2d::CCImage();
+            if (image->initWithImageData(const_cast<unsigned char*>(data), size)) texture = cache->addUIImage(image, key);
             image->release();
         }
         return texture ? cocos2d::CCSprite::createWithTexture(texture) : nullptr;
@@ -1196,7 +1208,7 @@ namespace iconic {
 
             auto gm = GameManager::get();
             auto c = colorsFor(m_p2);
-            float x = 62.f;
+            float x = 50.f;
             for (auto type : kTypes) {
                 int id = gm->activeIconForType(type);
                 std::string name;
@@ -1225,7 +1237,51 @@ namespace iconic {
                 });
                 button->setPosition({x, H - 56.f});
                 menu->addChild(button);
-                x += 58.f;
+                x += 46.f;
+            }
+
+            // Mega Hack circle buttons: ghost trail, particles, swap colours
+            struct Circle { char const* key; unsigned char const* data; int size; std::string cfg; bool invert; };
+            Circle circles[] = {
+                {"eclipse-iconic-ghost", kIconicGhostPng, kIconicGhostPngSize, "player.noghosttrail", true},
+                {"eclipse-iconic-particles", kIconicParticlesPng, kIconicParticlesPngSize, "player.novehicleparticles", true},
+            };
+            float cx = 462.f;
+            for (auto const& c : circles) {
+                if (auto sprite = makeTex(c.key, c.data, c.size)) {
+                    sprite->setScale(34.f / sprite->getContentWidth());
+                    bool off = cfgOn(c.cfg);
+                    if (off) sprite->setOpacity(110);
+                    auto cfg = c.cfg;
+                    auto btn = this->makeButton(sprite, [this, cfg] {
+                        config::set(cfg, !cfgOn(cfg));
+                        this->later();
+                    });
+                    btn->setPosition({cx, H - 56.f});
+                    menu->addChild(btn);
+                }
+                cx += 38.f;
+            }
+            {
+                bool swapped = config::get<bool>("iconic.swapcolors", false);
+                auto sprite = swapped ? makeTex("eclipse-iconic-sdcon", kIconicSdcOnPng, kIconicSdcOnPngSize)
+                                      : makeTex("eclipse-iconic-sdcoff", kIconicSdcOffPng, kIconicSdcOffPngSize);
+                if (sprite) {
+                    sprite->setScale(34.f / sprite->getContentWidth());
+                    auto btn = this->makeButton(sprite, [this, swapped] {
+                        // swap the two colours of both players
+                        auto c1 = colorsFor(false);
+                        auto c2 = colorsFor(true);
+                        setColorValue(0, c1.c2, false);
+                        setColorValue(1, c1.c1, false);
+                        setColorValue(0, c2.c2, true);
+                        setColorValue(1, c2.c1, true);
+                        config::set("iconic.swapcolors", !swapped);
+                        this->later();
+                    });
+                    btn->setPosition({cx, H - 56.f});
+                    menu->addChild(btn);
+                }
             }
 
             // "1" / "2": switches the whole window between Player 1 and Player 2
@@ -1234,7 +1290,7 @@ namespace iconic {
                 m_p2 = !m_p2;
                 this->later();
             });
-            toggleBtn->setPosition({W - 38.f, H - 56.f});
+            toggleBtn->setPosition({W - 34.f, H - 56.f});
             menu->addChild(toggleBtn);
         }
 

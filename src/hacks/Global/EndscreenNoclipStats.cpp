@@ -6,7 +6,6 @@
 #include <modules/i18n/translations.hpp>
 
 #include <Geode/ui/Popup.hpp>
-#include <Geode/ui/ScrollLayer.hpp>
 #include <Geode/modify/EndLevelLayer.hpp>
 
 #include "../Player/NoclipStats.hpp"
@@ -56,29 +55,30 @@ namespace eclipse::hacks::Global {
                     m_mainLayer->addChild(tick);
                 }
 
-                // list of ranges
-                auto scroll = geode::ScrollLayer::create({barW, 120.f});
-                scroll->setPosition({barX, 28.f});
+                // list of ranges (two columns, at most 12 shown)
                 if (ranges.empty()) {
                     auto none = cocos2d::CCLabelBMFont::create("No deaths", "bigFont.fnt");
                     none->setScale(0.5f);
-                    none->setPosition({barW / 2.f, 100.f});
-                    scroll->m_contentLayer->addChild(none);
+                    none->setPosition({W / 2.f, H / 2.f - 20.f});
+                    m_mainLayer->addChild(none);
                 } else {
-                    float height = std::max(120.f, ranges.size() * 22.f + 6.f);
-                    scroll->m_contentLayer->setContentSize({barW, height});
-                    for (size_t i = 0; i < ranges.size(); i++) {
+                    size_t shown = std::min<size_t>(ranges.size(), 12);
+                    for (size_t i = 0; i < shown; i++) {
                         auto text = ranges[i].second - ranges[i].first < 0.005f
                             ? fmt::format("{:.2f}%", ranges[i].first)
                             : fmt::format("{:.2f}% - {:.2f}%", ranges[i].first, ranges[i].second);
                         auto label = cocos2d::CCLabelBMFont::create(text.c_str(), "bigFont.fnt");
-                        label->setScale(0.5f);
-                        label->setPosition({barW / 2.f, height - 14.f - i * 22.f});
-                        scroll->m_contentLayer->addChild(label);
+                        label->setScale(0.38f);
+                        label->setPosition({W / 2.f, H - 105.f - static_cast<float>(i) * 11.f});
+                        m_mainLayer->addChild(label);
                     }
-                    scroll->m_contentLayer->setPositionY(120.f - height);
+                    if (ranges.size() > shown) {
+                        auto more = cocos2d::CCLabelBMFont::create(fmt::format("+{} more", ranges.size() - shown).c_str(), "chatFont.fnt");
+                        more->setScale(0.7f);
+                        more->setPosition({W / 2.f, 22.f});
+                        m_mainLayer->addChild(more);
+                    }
                 }
-                m_mainLayer->addChild(scroll);
                 return true;
             }
 
@@ -123,13 +123,17 @@ namespace eclipse::hacks::Global {
 
             auto accuracy = config::getTemp<double>("noclipAccuracy", 100.0);
 
-            // find the "Deaths" label to place the line right under it
+            // find the lowest stat line (Attempts/Jumps/Time/StartPos/Deaths) and go right under it
             cocos2d::CCNode* anchor = nullptr;
             if (m_mainLayer) {
                 for (auto child : geode::cocos::CCArrayExt<cocos2d::CCNode*>(m_mainLayer->getChildren())) {
-                    if (auto label = geode::cast::typeinfo_cast<cocos2d::CCLabelBMFont*>(child)) {
-                        std::string text = label->getString();
-                        if (text.rfind("Deaths", 0) == 0 || text.rfind("Attempts", 0) == 0) anchor = label;
+                    if (auto l = geode::cast::typeinfo_cast<cocos2d::CCLabelBMFont*>(child)) {
+                        std::string text = l->getString();
+                        for (char const* prefix : {"Attempts", "Jumps", "Time", "StartPos", "Start Pos", "Deaths"}) {
+                            if (text.rfind(prefix, 0) == 0) {
+                                if (!anchor || l->getPositionY() < anchor->getPositionY()) anchor = l;
+                            }
+                        }
                     }
                 }
             }
@@ -148,7 +152,7 @@ namespace eclipse::hacks::Global {
             if (!menu) return;
 
             cocos2d::CCPoint world = anchor
-                ? anchor->getParent()->convertToWorldSpace({anchor->getPositionX(), anchor->getPositionY() - 18.f})
+                ? anchor->getParent()->convertToWorldSpace({anchor->getPositionX(), anchor->getPositionY() - 24.f})
                 : m_mainLayer->convertToWorldSpace({m_mainLayer->getContentWidth() / 2.f, m_mainLayer->getContentHeight() / 2.f - 20.f});
             button->setPosition(menu->convertToNodeSpace(world));
             menu->addChild(button);
