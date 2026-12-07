@@ -300,6 +300,7 @@ namespace iconicui {
             menu->setPosition({0.f, 0.f});
             auto sprite = cocos2d::CCSprite::createWithSpriteFrameName(back ? "GJ_backBtn_001.png" : "GJ_closeBtn_001.png");
             if (!sprite) sprite = cocos2d::CCSprite::createWithSpriteFrameName("GJ_closeBtn_001.png");
+            sprite->setScale(0.8f);
             auto button = mk(sprite, [this] { this->onClose(nullptr); });
             button->setPosition({11.f, h - 8.f});
             menu->addChild(button);
@@ -342,6 +343,32 @@ namespace iconicui {
     }
 
     static bool cfg(std::string const& key) { return config::get<bool>(key, false); }
+
+    // chain button: "unlinked" = Player 2 has its own icons and colours; linked = P2 follows P1
+    static bool unlinked() { return cfg("iconic.unlinked"); }
+    // same dual colours: P2 colours always equal P1 colours
+    static bool sdcOn() { return cfg("iconic.sdc"); }
+
+    static void copyColorsToP2() {
+        auto c = colorsFor(false);
+        setColorValue(0, c.c1, true);
+        setColorValue(1, c.c2, true);
+        setColorValue(2, c.glowCol, true);
+        setGlow(c.glow, true);
+    }
+
+    // P2 goes back to following P1 (used when the chain is closed again)
+    static void mirrorP2FromP1() {
+        s_p2Icon.clear();
+        s_p2Custom.clear();
+        s_p2Col1 = s_p2Col2 = s_p2GlowCol = s_p2Glow = -1;
+        auto gm = GameManager::get();
+        for (auto type : kTypes) {
+            if (auto info = more_icons::activeIcon(type)) applyCustom(type, info);
+            else applyVanilla(type, gm->activeIconForType(type));
+        }
+        refreshColors();
+    }
 
     // ------------------------------------------------------------------ small option lists
     class OptionsPopup : public Base {
@@ -483,7 +510,6 @@ namespace iconicui {
         IconType m_type = IconType::Cube;
         int m_tab = 0;
         bool m_p2 = false;
-        bool m_link = false;
         int m_page = 0;
 
         std::vector<std::string> tabNames() const {
@@ -538,7 +564,7 @@ namespace iconicui {
             auto s = this->screen();
             for (int p = 0; p < 2; p++) {
                 bool p2 = p == 1;
-                if (!m_link && p2 != m_p2) continue;
+                if (unlinked() && !sdcOn() && p2 != m_p2) continue;
                 if (s == "Col 1") setColorValue(0, idx, p2);
                 else if (s == "Col 2") setColorValue(1, idx, p2);
                 else if (s == "Glow") setColorValue(2, idx, p2);
@@ -574,45 +600,40 @@ namespace iconicui {
                 });
                 button->setPosition({x, H - 49.8f});
                 menu->addChild(button);
-                if (p2 == m_p2 || m_link) {
+                if (p2 == m_p2 || !unlinked()) {
                     auto b = bracket(24.f);
                     b->setPosition({x, H - 49.8f});
                     m_content->addChild(b, 5);
                 }
             }
 
-            // link both players
+            // chain: closed = P2 follows P1, open = P2 has its own icons and colours
+            bool open = unlinked();
             cocos2d::CCNode* chain = nullptr;
             if (hasFrame("gj_linkBtn_001.png")) chain = cocos2d::CCSprite::createWithSpriteFrameName("gj_linkBtn_001.png");
             else {
                 auto label = cocos2d::CCLabelBMFont::create("L", "goldFont.fnt");
-                chain = geode::CircleButtonSprite::create(label, m_link ? geode::CircleBaseColor::Blue : geode::CircleBaseColor::Green, geode::CircleBaseSize::Small);
+                chain = geode::CircleButtonSprite::create(label, open ? geode::CircleBaseColor::Blue : geode::CircleBaseColor::Green, geode::CircleBaseSize::Small);
             }
             chain->setScale(30.f / chain->getContentWidth());
-            if (m_link) if (auto sp = geode::cast::typeinfo_cast<cocos2d::CCSprite*>(chain)) sp->setColor({120, 200, 255});
-            auto chainBtn = mk(chain, [this] {
-                m_link = !m_link;
+            if (open) if (auto sp = geode::cast::typeinfo_cast<cocos2d::CCSprite*>(chain)) sp->setColor({120, 200, 255});
+            auto chainBtn = mk(chain, [this, open] {
+                config::set("iconic.unlinked", !open);
+                if (open) mirrorP2FromP1(); // closing the chain again: P2 copies P1
                 this->later();
             });
             chainBtn->setPosition({W / 2, H - 32.4f});
             menu->addChild(chainBtn);
 
-            // swap colour 1 / colour 2
-            bool swapped = config::get<bool>("iconic.swapcolors", false);
-            auto swap = swapped ? makeTex("eclipse-iconic-sdcon", kIconicSdcOnPng, kIconicSdcOnPngSize)
-                                : makeTex("eclipse-iconic-sdcoff", kIconicSdcOffPng, kIconicSdcOffPngSize);
+            // same dual colours: P2 uses exactly the colours of P1
+            bool same = sdcOn();
+            auto swap = same ? makeTex("eclipse-iconic-sdcon", kIconicSdcOnPng, kIconicSdcOnPngSize)
+                             : makeTex("eclipse-iconic-sdcoff", kIconicSdcOffPng, kIconicSdcOffPngSize);
             if (swap) {
                 swap->setScale(30.f / swap->getContentWidth());
-                auto swapBtn = mk(swap, [this, swapped] {
-                    for (int p = 0; p < 2; p++) {
-                        bool p2 = p == 1;
-                        if (!m_link && p2 != m_p2) continue;
-                        auto c = colorsFor(p2);
-                        int a = c.c1, b = c.c2;
-                        setColorValue(0, b, p2);
-                        setColorValue(1, a, p2);
-                    }
-                    config::set("iconic.swapcolors", !swapped);
+                auto swapBtn = mk(swap, [this, same] {
+                    config::set("iconic.sdc", !same);
+                    if (!same) copyColorsToP2();
                     this->later();
                 });
                 swapBtn->setPosition({W / 2, H - 64.4f});
@@ -674,7 +695,7 @@ namespace iconicui {
                     if (c.locked) return;
                     for (int p = 0; p < 2; p++) {
                         bool p2 = p == 1;
-                        if (!m_link && p2 != m_p2) continue;
+                        if (unlinked() && p2 != m_p2) continue;
                         if (!c.custom.empty()) {
                             auto info = more_icons::getIcon(c.custom, iconType);
                             if (!info) continue;
@@ -776,10 +797,9 @@ namespace iconicui {
 
             // arrows
             for (int dir = 0; dir < 2; dir++) {
-                cocos2d::CCSprite* arrow = hasFrame("navArrowBtn_001.png")
-                    ? cocos2d::CCSprite::createWithSpriteFrameName("navArrowBtn_001.png")
-                    : cocos2d::CCSprite::createWithSpriteFrameName("GJ_arrow_01_001.png");
+                auto arrow = cocos2d::CCSprite::createWithSpriteFrameName("GJ_arrow_01_001.png");
                 if (!arrow) continue;
+                arrow->setScale(0.55f);
                 if (dir == 1) arrow->setFlipX(true);
                 auto button = mk(arrow, [this, dir, pages] {
                     m_page = (m_page + (dir == 0 ? pages - 1 : 1)) % pages;
@@ -859,7 +879,7 @@ namespace iconicui {
                 auto button = mk(plus, [this, modeValue, which] {
                     for (int p = 0; p < 2; p++) {
                         bool p2 = p == 1;
-                        if (!m_link && p2 != m_p2) continue;
+                        if (unlinked() && p2 != m_p2) continue;
                         auto key = this->modeKeyFor(p2);
                         int current = config::get<int>(key, 0);
                         if (modeValue == 3) {
@@ -1062,7 +1082,13 @@ namespace iconicui {
             };
             for (int i = 0; i < 14; i++) {
                 cocos2d::CCNode* sprite = nullptr;
-                if (i < 11) {
+                if (i == 9) {
+                    sprite = geode::CircleButtonSprite::createWithSpriteFrameName("GJ_starsIcon_001.png", 1.f, geode::CircleBaseColor::Gray, geode::CircleBaseSize::Small);
+                    if (!sprite) {
+                        auto label = cocos2d::CCLabelBMFont::create("T", "bigFont.fnt");
+                        sprite = geode::CircleButtonSprite::create(label, geode::CircleBaseColor::Gray, geode::CircleBaseSize::Small);
+                    }
+                } else if (i < 11) {
                     if (hasFrame(circles[i].frame)) sprite = cocos2d::CCSprite::createWithSpriteFrameName(circles[i].frame);
                     else {
                         auto label = cocos2d::CCLabelBMFont::create(circles[i].label, "bigFont.fnt");
@@ -1136,6 +1162,8 @@ namespace iconicui {
             m_pane = geode::ScrollLayer::create({paneW, paneH});
             m_pane->setPosition({paneX, paneY});
             m_pane->m_contentLayer->setContentSize({paneW, contentH});
+            m_pane->m_contentLayer->ignoreAnchorPointForPosition(false);
+            m_pane->m_contentLayer->setAnchorPoint({0.f, 0.f});
             m_content->addChild(m_pane);
 
             auto menu = cocos2d::CCMenu::create();
@@ -1206,6 +1234,8 @@ namespace iconicui {
             m_tabsScroll = geode::ScrollLayer::create({w, h});
             m_tabsScroll->setPosition({x, y});
             m_tabsScroll->m_contentLayer->setContentSize({w, contentH});
+            m_tabsScroll->m_contentLayer->ignoreAnchorPointForPosition(false);
+            m_tabsScroll->m_contentLayer->setAnchorPoint({0.f, 0.f});
             m_content->addChild(m_tabsScroll);
 
             auto menu = cocos2d::CCMenu::create();
