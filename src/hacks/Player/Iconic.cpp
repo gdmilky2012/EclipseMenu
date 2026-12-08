@@ -34,6 +34,7 @@
 #include <Geode/ui/ScrollLayer.hpp>
 #include <Geode/ui/Popup.hpp>
 #include <Geode/modify/PauseLayer.hpp>
+#include <Geode/modify/GJGarageLayer.hpp>
 #include <Geode/modify/PlayLayer.hpp>
 #include <Geode/modify/PlayerObject.hpp>
 
@@ -834,8 +835,10 @@ namespace iconic {
                 sprite->setScale(target / sprite->getContentWidth());
             }
 
+            // the pause button now opens the normal garage; the Iconic features live behind a button there
             auto button = gui::cocos::createSpriteExtra(sprite, [](auto) {
-                if (auto popup = iconicui::Menu::create()) popup->show();
+                auto scene = GJGarageLayer::scene();
+                if (scene) cocos2d::CCDirector::get()->pushScene(cocos2d::CCTransitionFade::create(0.5f, scene));
             });
             button->setID("iconic-button"_spr);
 
@@ -853,6 +856,36 @@ namespace iconic {
                 menu->addChild(button);
                 this->addChild(menu);
             }
+        }
+    };
+
+    class $modify(IconicGarageHook, GJGarageLayer) {
+        bool init() override {
+            if (!GJGarageLayer::init()) return false;
+            if (!config::get<bool>("player.iconic", false)) return true;
+
+            cocos2d::CCNode* sprite = makeLogo();
+            if (sprite) {
+                sprite->setScale(34.f / sprite->getContentWidth());
+            } else {
+                auto cube = SimplePlayer::create(0);
+                cube->updatePlayerFrame(GameManager::get()->activeIconForType(IconType::Cube), IconType::Cube);
+                sprite = geode::CircleButtonSprite::create(cube, geode::CircleBaseColor::Green, geode::CircleBaseSize::Medium);
+                sprite->setScale(34.f / sprite->getContentWidth());
+            }
+            auto button = gui::cocos::createSpriteExtra(sprite, [](auto) {
+                if (auto popup = iconicui::Menu::create()) popup->show();
+            });
+            button->setID("iconic-button"_spr);
+
+            auto winSize = cocos2d::CCDirector::get()->getWinSize();
+            auto menu = cocos2d::CCMenu::create();
+            menu->setID("iconic-menu"_spr);
+            menu->setPosition({0.f, 0.f});
+            button->setPosition({winSize.width - 30.f, winSize.height - 90.f});
+            menu->addChild(button);
+            this->addChild(menu, 20);
+            return true;
         }
     };
 

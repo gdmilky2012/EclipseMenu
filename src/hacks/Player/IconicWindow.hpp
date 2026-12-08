@@ -1164,6 +1164,7 @@ namespace iconicui {
             m_pane->m_contentLayer->setContentSize({paneW, contentH});
             m_pane->m_contentLayer->ignoreAnchorPointForPosition(false);
             m_pane->m_contentLayer->setAnchorPoint({0.f, 0.f});
+            m_pane->m_contentLayer->setLayout(nullptr);
             m_content->addChild(m_pane);
 
             auto menu = cocos2d::CCMenu::create();
@@ -1235,6 +1236,7 @@ namespace iconicui {
             m_tabsScroll->setPosition({x, y});
             m_tabsScroll->m_contentLayer->setContentSize({w, contentH});
             m_tabsScroll->m_contentLayer->ignoreAnchorPointForPosition(false);
+            m_tabsScroll->m_contentLayer->setLayout(nullptr);
             m_tabsScroll->m_contentLayer->setAnchorPoint({0.f, 0.f});
             m_content->addChild(m_tabsScroll);
 
