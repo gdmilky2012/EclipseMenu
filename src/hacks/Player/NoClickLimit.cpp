@@ -32,17 +32,25 @@ namespace eclipse::hacks::Player {
 
     REGISTER_HACK(NoClickLimit)
 
+    // press / release for the player(s) the way the game's own touch does it
+    static void sendButton(GJBaseGameLayer* layer, bool down) {
+        if (!layer) return;
+        layer->handleButton(down, 1, true);
+        if (layer->m_gameState.m_isDualMode && layer->m_levelSettings && !layer->m_levelSettings->m_twoPlayerMode) {
+            layer->handleButton(down, 1, false);
+        }
+    }
+
     class $modify(NoClickLimitUIHook, UILayer) {
         ADD_HOOKS_DELEGATE("player.noclicklimit")
 
         bool ccTouchBegan(cocos2d::CCTouch* touch, cocos2d::CCEvent* event) override {
-            int id = touch->getID();
             bool others = !s_fingers.empty();
-            s_fingers.insert(id);
+            s_fingers.insert(touch->getID());
             if (others && m_gameLayer) {
-                // already holding: release and press again so the extra finger counts as a click
-                m_gameLayer->handleButton(false, 1, true);
-                m_gameLayer->handleButton(true, 1, true);
+                // the game ignores the extra finger: release and press again so it counts as a click
+                sendButton(m_gameLayer, false);
+                sendButton(m_gameLayer, true);
                 return true;
             }
             return UILayer::ccTouchBegan(touch, event);
@@ -50,9 +58,9 @@ namespace eclipse::hacks::Player {
 
         void ccTouchEnded(cocos2d::CCTouch* touch, cocos2d::CCEvent* event) override {
             s_fingers.erase(touch->getID());
-            // keep holding while another finger is still down
-            if (!s_fingers.empty()) return;
             UILayer::ccTouchEnded(touch, event);
+            // the game does not know about the extra fingers, so its own release can be missing: always release
+            if (m_gameLayer) sendButton(m_gameLayer, false);
         }
     };
 

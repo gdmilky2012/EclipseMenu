@@ -515,7 +515,7 @@ namespace iconicui {
         std::vector<std::string> tabNames() const {
             switch (m_group) {
                 case Group::Mode: {
-                    std::vector<std::string> names = {"Icons", "Col 1", "Col 2", "Glow", "Extra"};
+                    std::vector<std::string> names = {"Icons", "Col 1", "Col 2", "Glow"};
                     if (m_type == IconType::Ship || m_type == IconType::Jetpack) names.push_back("Ship Fire");
                     if (m_type == IconType::Wave) names.push_back("Wave Trail");
                     return names;
@@ -845,62 +845,12 @@ namespace iconicui {
                 menu->addChild(button);
             }
 
-            // RGB / Pastel / Custom / Fade 2 / Fade 3
-            static constexpr char const* names[] = {"RGB", "Pastel", "Custom", "Fade 2", "Fade 3"};
-            int which = this->whichFor();
-            int mode = which >= 0 ? config::get<int>(this->modeKeyFor(m_p2), 0) : config::get<int>(this->modeKeyFor(m_p2), 0);
-            auto c = colorsFor(m_p2);
-            cocos2d::ccColor3B previews[5] = {
-                modeColor(1, 0.f), modeColor(2, 0.f), {0, 0, 0}, gm->colorForIdx(c.c1), gm->colorForIdx(c.c2),
-            };
-            if (which >= 0) previews[2] = hueColor(0.f, 0.f, 0.f);
-            for (int i = 0; i < 5; i++) {
-                float x = tx(871.f + 80.f * i);
-                auto label = cocos2d::CCLabelBMFont::create(names[i], "bigFont.fnt");
-                label->setScale(0.3f);
-                label->setOpacity(mode == i + 1 ? 255 : 170);
-                label->setPosition({x, ty(327.f)});
-                m_content->addChild(label);
-
-                auto holder = cocos2d::CCNode::create();
-                holder->setContentSize({16.f, 16.f});
-                holder->addChild(box(16.f, 16.f, {20, 20, 20}, 8.f, 8.f, true));
-                holder->addChild(box(14.f, 14.f, previews[i], 8.f, 8.f, true), 1);
-                holder->setPosition({x - 8.f, ty(356.f) - 8.f});
-                m_content->addChild(holder);
-                if (mode == i + 1) {
-                    auto b = bracket(10.f);
-                    b->setPosition({x, ty(356.f)});
-                    m_content->addChild(b, 5);
-                }
-
-                auto plus = makeButtonSprite("+", 8.f, "GJ_button_01.png", 16.f, 0.6f);
-                int modeValue = i + 1;
-                auto button = mk(plus, [this, modeValue, which] {
-                    for (int p = 0; p < 2; p++) {
-                        bool p2 = p == 1;
-                        if (unlinked() && p2 != m_p2) continue;
-                        auto key = this->modeKeyFor(p2);
-                        int current = config::get<int>(key, 0);
-                        if (modeValue == 3) {
-                            auto popup = HexPopup::create(key, fmt::format("iconic.custom.{}.{}", p2 ? 2 : 1, std::max(which, 0)));
-                            if (popup) popup->show();
-                        } else {
-                            config::set(key, current == modeValue ? 0 : modeValue);
-                        }
-                    }
-                    this->later();
-                });
-                button->setPosition({x, ty(397.f)});
-                menu->addChild(button);
-            }
-
             // bottom left: Override / Glow check box
             bool glowScreen = s == "Glow";
             bool checked = glowScreen ? colorsFor(m_p2).glow : config::get<bool>(fmt::format("iconic.override.{}.{}", s, m_p2 ? 2 : 1), false);
-            auto check = cocos2d::CCSprite::createWithSpriteFrameName(checked ? "GJ_checkOn_001.png" : "GJ_checkOff_001.png");
+            auto check = glowScreen ? cocos2d::CCSprite::createWithSpriteFrameName(checked ? "GJ_checkOn_001.png" : "GJ_checkOff_001.png") : nullptr;
             if (check) {
-                check->setScale(1.f);
+                check->setScale(0.75f);
                 auto button = mk(check, [this, glowScreen, checked, s] {
                     if (glowScreen) setGlow(!checked, m_p2);
                     else config::set(fmt::format("iconic.override.{}.{}", s, m_p2 ? 2 : 1), !checked);
@@ -909,11 +859,13 @@ namespace iconicui {
                 button->setPosition({21.3f, ty(643.f)});
                 menu->addChild(button);
             }
-            auto text = cocos2d::CCLabelBMFont::create(glowScreen ? "Glow" : "Override", "bigFont.fnt");
-            text->setScale(0.45f);
-            text->setAnchorPoint({0.f, 0.5f});
-            text->setPosition({31.6f, ty(643.f)});
-            m_content->addChild(text);
+            if (glowScreen) {
+                auto text = cocos2d::CCLabelBMFont::create("Glow", "bigFont.fnt");
+                text->setScale(0.4f);
+                text->setAnchorPoint({0.f, 0.5f});
+                text->setPosition({33.f, ty(643.f)});
+                m_content->addChild(text);
+            }
         }
 
         void refresh() override {
@@ -1072,7 +1024,10 @@ namespace iconicui {
                 {"gj_robotBtn_off_001.png", "R"}, {"gj_spiderBtn_off_001.png", "S"}, {"gj_swingBtn_off_001.png", "S"},
                 {"gj_specialBtn_off_001.png", "T"}, {"gj_explosionBtn_off_001.png", "D"},
             };
+            int slot = 0;
             for (int i = 0; i < 14; i++) {
+                // trail, death effect, dash effect and ghost trail buttons were removed
+                if (i >= 9 && i <= 12) continue;
                 cocos2d::CCNode* sprite = nullptr;
                 if (i == 9) {
                     sprite = geode::CircleButtonSprite::createWithSpriteFrameName("GJ_starsIcon_001.png", 1.f, geode::CircleBaseColor::Gray, geode::CircleBaseSize::Small);
@@ -1114,7 +1069,7 @@ namespace iconicui {
                         this->later();
                     }
                 });
-                button->setPosition({tx(166.f) + 45.9f * static_cast<float>(i), H - 115.6f});
+                button->setPosition({tx(166.f) + 45.9f * static_cast<float>(slot++), H - 115.6f});
                 menu->addChild(button);
             }
         }
@@ -1133,9 +1088,9 @@ namespace iconicui {
                 bool randomiser = item.key == "player.iconicrandomiser";
                 int col = i % 2, row = i / 2;
                 float cx = paneX + paneW * (col == 0 ? 0.27f : 0.73f);
-                float cy = paneY + paneH - 18.f - 27.f * static_cast<float>(row);
+                float cy = paneY + paneH - 16.f - 29.f * static_cast<float>(row);
 
-                auto sprite = makeButtonSprite(item.label, randomiser ? 150.f : 190.f, "GJ_button_04.png");
+                auto sprite = makeButtonSprite(item.label, randomiser ? 130.f : 170.f, "GJ_button_04.png", 24.f, 0.5f);
                 styleToggle(sprite, toggle && cfg(item.key));
                 if (item.kind == Kind::Soon) sprite->setOpacity(150);
 
@@ -1178,12 +1133,12 @@ namespace iconicui {
             m_content->addChild(box(w, h, {76, 76, 76}, x, y), -1);
             for (int i = 0; i < static_cast<int>(all.size()); i++) {
                 bool on = i == m_page;
-                auto sprite = makeButtonSprite(all[i].first, 74.f, on ? "GJ_button_02.png" : "GJ_button_01.png", 24.f, 0.55f);
+                auto sprite = makeButtonSprite(all[i].first, 64.f, on ? "GJ_button_02.png" : "GJ_button_01.png", 20.f, 0.5f);
                 auto tab = mk(sprite, [this, i] {
                     m_page = i;
                     this->later();
                 });
-                tab->setPosition({x + w / 2, y + h - 17.f - 23.f * static_cast<float>(i)});
+                tab->setPosition({x + w / 2, y + h - 14.f - 23.f * static_cast<float>(i)});
                 menu->addChild(tab);
             }
         }

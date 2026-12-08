@@ -501,8 +501,8 @@ namespace iconic {
     // Window that lists the saved icon sets with every gamemode
     class IconicSetsPopup : public geode::Popup {
     protected:
-        static constexpr float W = 480.f;
-        static constexpr float H = 280.f;
+        static constexpr float W = 560.f;
+        static constexpr float H = 290.f;
         static constexpr int PER_PAGE = 5;
 
         int m_page = 0;
@@ -587,8 +587,8 @@ namespace iconic {
                     if (!data.icons[i].second.empty()) {
                         if (auto info = more_icons::getIcon(data.icons[i].second, type)) more_icons::updateSimplePlayer(icon, info);
                     }
-                    icon->setScale(0.5f);
-                    icon->setPosition({108.f + i * 36.f, y});
+                    icon->setScale(0.7f);
+                    icon->setPosition({100.f + i * 38.f, y});
                     m_content->addChild(icon);
                 }
 
@@ -598,7 +598,7 @@ namespace iconic {
                         geode::Notification::create(fmt::format("Icon set {} loaded", index + 1), geode::NotificationIcon::Success)->show();
                     }
                 });
-                loadBtn->setPosition({W - 78.f, y});
+                loadBtn->setPosition({W - 88.f, y});
                 menu->addChild(loadBtn);
 
                 auto del = ButtonSprite::create("X", 22, true, "bigFont.fnt", "GJ_button_06.png", 24.f, 0.5f);
@@ -606,7 +606,7 @@ namespace iconic {
                     removeSet(index);
                     this->later();
                 });
-                delBtn->setPosition({W - 34.f, y});
+                delBtn->setPosition({W - 38.f, y});
                 menu->addChild(delBtn);
             }
 
