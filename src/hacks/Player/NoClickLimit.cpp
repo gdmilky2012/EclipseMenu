@@ -5,13 +5,21 @@
 #include <Geode/Geode.hpp>
 #include <Geode/modify/UILayer.hpp>
 #include <Geode/modify/PlayLayer.hpp>
-#include <set>
 
 // No Click Limit: GD only lets one finger control the player at the same time. With this
 // hack every extra finger counts as its own click (release + press), and the player
 // stays held until the last finger is lifted. No click counter, just no limit on touches.
 namespace eclipse::hacks::Player {
-    static std::set<int> s_fingers;
+    // the finger the game itself currently tracks, per screen side (0 = left, 1 = right;
+    // levels that are not 2-player only use side 0)
+    static cocos2d::CCTouch* s_owner[2] = {nullptr, nullptr};
+
+    static void clearFingers() {
+        for (auto& t : s_owner) {
+            if (t) t->release();
+            t = nullptr;
+        }
+    }
 
     class $hack(NoClickLimit) {
         void init() override {
@@ -24,7 +32,7 @@ namespace eclipse::hacks::Player {
         }
 
         void update() override {
-            if (!config::get<"player.noclicklimit", bool>(false)) s_fingers.clear();
+            if (!config::get<"player.noclicklimit", bool>(false)) clearFingers();
         }
 
         [[nodiscard]] const char* getId() const override { return "No Click Limit"; }
@@ -32,35 +40,37 @@ namespace eclipse::hacks::Player {
 
     REGISTER_HACK(NoClickLimit)
 
-    // press / release for the player(s) the way the game's own touch does it
-    static void sendButton(GJBaseGameLayer* layer, bool down) {
-        if (!layer) return;
-        layer->handleButton(down, 1, true);
-        if (layer->m_gameState.m_isDualMode && layer->m_levelSettings && !layer->m_levelSettings->m_twoPlayerMode) {
-            layer->handleButton(down, 1, false);
-        }
-    }
-
     class $modify(NoClickLimitUIHook, UILayer) {
         ADD_HOOKS_DELEGATE("player.noclicklimit")
 
         bool ccTouchBegan(cocos2d::CCTouch* touch, cocos2d::CCEvent* event) override {
-            bool others = !s_fingers.empty();
-            s_fingers.insert(touch->getID());
-            if (others && m_gameLayer) {
-                // the game ignores the extra finger: release and press again so it counts as a click
-                sendButton(m_gameLayer, false);
-                sendButton(m_gameLayer, true);
-                return true;
+            bool twoPlayer = m_gameLayer && m_gameLayer->m_levelSettings && m_gameLayer->m_levelSettings->m_twoPlayerMode;
+            int side = 0;
+            if (twoPlayer) side = touch->getLocation().x < cocos2d::CCDirector::get()->getWinSize().width / 2.f ? 0 : 1;
+
+            auto old = s_owner[side];
+            touch->retain();
+            s_owner[side] = touch;
+            if (old) {
+                // the game only tracks one finger per side: let it release that one first (with its own
+                // side / flip handling) and then press again with the new finger -> counts as a click
+                UILayer::ccTouchEnded(old, event);
+                old->release();
             }
-            return UILayer::ccTouchBegan(touch, event);
+            UILayer::ccTouchBegan(touch, event);
+            return true;
         }
 
         void ccTouchEnded(cocos2d::CCTouch* touch, cocos2d::CCEvent* event) override {
-            s_fingers.erase(touch->getID());
-            UILayer::ccTouchEnded(touch, event);
-            // the game does not know about the extra fingers, so its own release can be missing: always release
-            if (m_gameLayer) sendButton(m_gameLayer, false);
+            for (auto& owner : s_owner) {
+                if (owner == touch) {
+                    UILayer::ccTouchEnded(touch, event);
+                    owner->release();
+                    owner = nullptr;
+                    return;
+                }
+            }
+            // a finger the game does not track any more: nothing to release
         }
     };
 
@@ -69,19 +79,19 @@ namespace eclipse::hacks::Player {
         ADD_HOOKS_DELEGATE("player.noclicklimit")
 
         void resetLevel() {
-            s_fingers.clear();
+            clearFingers();
             PlayLayer::resetLevel();
             this->handleButton(false, 1, true);
             this->handleButton(false, 1, false);
         }
 
         void pauseGame(bool p0) {
-            s_fingers.clear();
+            clearFingers();
             PlayLayer::pauseGame(p0);
         }
 
         void onQuit() {
-            s_fingers.clear();
+            clearFingers();
             PlayLayer::onQuit();
         }
     };
