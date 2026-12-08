@@ -40,8 +40,8 @@ namespace eclipse::hacks::Player {
             s_fingers.insert(id);
             if (others && m_gameLayer) {
                 // already holding: release and press again so the extra finger counts as a click
-                m_gameLayer->queueButton(1, false, false);
-                m_gameLayer->queueButton(1, true, false);
+                m_gameLayer->queueButton(1, false, false, 0.0);
+                m_gameLayer->queueButton(1, true, false, 0.0);
                 return true;
             }
             return UILayer::ccTouchBegan(touch, event);
