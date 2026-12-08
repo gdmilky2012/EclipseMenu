@@ -950,8 +950,7 @@ namespace iconicui {
         bool m_p2 = false;
         float m_savedPane = 1e9f;
         float m_savedTabs = 1e9f;
-        geode::ScrollLayer* m_pane = nullptr;
-        geode::ScrollLayer* m_tabsScroll = nullptr;
+        int m_page = 0;
         std::vector<ButtonSprite*> m_tabSprites;
         std::vector<float> m_sectionTop;
         float m_paneContentH = 0.f;
@@ -1049,13 +1048,6 @@ namespace iconicui {
             }
         }
 
-        void scrollPaneTo(int section) {
-            if (!m_pane || section < 0 || section >= static_cast<int>(m_sectionTop.size())) return;
-            float top = m_paneViewH - m_paneContentH;
-            float y = std::min(0.f, top + m_sectionTop[section]);
-            m_pane->m_contentLayer->setPositionY(y);
-        }
-
         void buildTop(cocos2d::CCMenu* menu) {
             addStrip(m_content);
 
@@ -1127,65 +1119,23 @@ namespace iconicui {
             }
         }
 
-        void buildPane() {
-            float paneX = 102.7f;
-            float paneW = 545.6f;
-            float paneY = 6.3f;
-            float paneH = m_paneViewH;
-
+        // one page per tab, items in two columns (no scrolling)
+        void buildPane(cocos2d::CCMenu* menu) {
+            float paneX = 102.7f, paneW = 545.6f, paneY = 6.3f, paneH = m_paneViewH;
             auto all = sections();
-
-            // layout pass
-            struct Placed { int section; int item; float x; float y; };
-            std::vector<Placed> placed;
-            std::vector<float> headerY;
-            m_sectionTop.clear();
-            float y = 14.f;
-            for (int s = 0; s < static_cast<int>(all.size()); s++) {
-                m_sectionTop.push_back(y - 14.f);
-                headerY.push_back(y);
-                y += 32.f;
-                int count = static_cast<int>(all[s].second.size());
-                for (int i = 0; i < count; i++) {
-                    placed.push_back({s, i, 89.8f + 182.4f * static_cast<float>(i % 3), y + 35.f * static_cast<float>(i / 3)});
-                }
-                int rows = (count + 2) / 3;
-                y += 35.f * static_cast<float>(rows - 1);
-                if (all[s].first == "More") y += 24.f;
-                y += 33.f;
-            }
-            float contentH = std::max(paneH, y - 33.f + 24.f + 20.f);
-            m_paneContentH = contentH;
-
+            m_page = std::clamp(m_page, 0, static_cast<int>(all.size()) - 1);
             m_content->addChild(box(paneW, paneH, {76, 76, 76}, paneX, paneY), -1);
 
-            m_pane = geode::ScrollLayer::create({paneW, paneH});
-            m_pane->setPosition({paneX, paneY});
-            m_pane->m_contentLayer->setContentSize({paneW, contentH});
-            m_pane->m_contentLayer->ignoreAnchorPointForPosition(false);
-            m_pane->m_contentLayer->setAnchorPoint({0.f, 0.f});
-            m_pane->m_contentLayer->setLayout(nullptr);
-            m_content->addChild(m_pane);
-
-            auto menu = cocos2d::CCMenu::create();
-            menu->setContentSize({paneW, contentH});
-            menu->setAnchorPoint({0.f, 0.f});
-            menu->setPosition({0.f, 0.f});
-            m_pane->m_contentLayer->addChild(menu);
-
-            for (int s = 0; s < static_cast<int>(all.size()); s++) {
-                auto header = cocos2d::CCLabelBMFont::create(all[s].first.c_str(), "bigFont.fnt");
-                header->setScale(0.62f);
-                header->setPosition({paneW / 2, contentH - headerY[s]});
-                m_pane->m_contentLayer->addChild(header);
-            }
-
-            for (auto const& p : placed) {
-                auto const& item = all[p.section].second[p.item];
+            auto const& items = all[m_page].second;
+            for (int i = 0; i < static_cast<int>(items.size()); i++) {
+                auto const& item = items[i];
                 bool toggle = item.kind == Kind::Toggle;
                 bool randomiser = item.key == "player.iconicrandomiser";
+                int col = i % 2, row = i / 2;
+                float cx = paneX + paneW * (col == 0 ? 0.27f : 0.73f);
+                float cy = paneY + paneH - 18.f - 27.f * static_cast<float>(row);
 
-                auto sprite = makeButtonSprite(item.label, randomiser ? 112.f : 158.f, "GJ_button_04.png");
+                auto sprite = makeButtonSprite(item.label, randomiser ? 150.f : 190.f, "GJ_button_04.png");
                 styleToggle(sprite, toggle && cfg(item.key));
                 if (item.kind == Kind::Soon) sprite->setOpacity(150);
 
@@ -1197,7 +1147,7 @@ namespace iconicui {
                         this->onItem(item);
                     }
                 });
-                button->setPosition({randomiser ? p.x - 20.f : p.x, contentH - p.y});
+                button->setPosition({randomiser ? cx - 20.f : cx, cy});
                 menu->addChild(button);
 
                 if (randomiser) {
@@ -1205,90 +1155,45 @@ namespace iconicui {
                     auto gear = makeButtonSprite("Set", 16.f, "GJ_button_04.png", 30.f, 0.5f);
                     gear->setColor({190, 200, 255});
                     auto gearBtn = mk(gear, [this] { this->onItem({"", "Settings", Kind::Settings}); });
-                    gearBtn->setPosition({p.x + 70.f, contentH - p.y});
+                    gearBtn->setPosition({cx + 78.f, cy});
                     menu->addChild(gearBtn);
                 }
             }
 
-            // explanation of Consecutive Repeat under the More section
-            auto moreIndex = static_cast<int>(all.size()) - 1;
-            auto hint = cocos2d::CCLabelBMFont::create(
-                "Consecutive Repeat off: sets may repeat (1 > 4 > 2 > 2 > 3 > 1 > 1)   on: no repeats (1 > 2 > 4 > 3 > 2 > 3 > 4)",
-                "chatFont.fnt"
-            );
-            hint->setScale(0.6f);
-            hint->setPosition({paneW / 2, contentH - (y - 33.f + 12.f)});
-            hint->setColor({200, 200, 200});
-            m_pane->m_contentLayer->addChild(hint);
-            (void)moreIndex;
-
-            if (m_savedPane > 1e8f) m_pane->moveToTop();
-            else m_pane->m_contentLayer->setPositionY(std::clamp(m_savedPane, paneH - contentH, 0.f));
+            if (all[m_page].first == "More") {
+                auto hint = cocos2d::CCLabelBMFont::create(
+                    "Consecutive Repeat off: sets may repeat (1 > 4 > 2 > 2 > 3 > 1 > 1)\non: no repeats (1 > 2 > 4 > 3 > 2 > 3 > 4)",
+                    "chatFont.fnt"
+                );
+                hint->setScale(0.6f);
+                hint->setPosition({paneX + paneW / 2, paneY + 30.f});
+                hint->setColor({200, 200, 200});
+                m_content->addChild(hint);
+            }
         }
 
-        void buildTabs() {
+        void buildTabs(cocos2d::CCMenu* menu) {
             auto all = sections();
             float x = 4.9f, w = 89.f, y = 6.3f, h = m_paneViewH;
             m_content->addChild(box(w, h, {76, 76, 76}, x, y), -1);
-
-            float contentH = std::max(h, 15.f + 32.f * static_cast<float>(all.size() - 1) + 24.f);
-            m_tabsScroll = geode::ScrollLayer::create({w, h});
-            m_tabsScroll->setPosition({x, y});
-            m_tabsScroll->m_contentLayer->setContentSize({w, contentH});
-            m_tabsScroll->m_contentLayer->ignoreAnchorPointForPosition(false);
-            m_tabsScroll->m_contentLayer->setLayout(nullptr);
-            m_tabsScroll->m_contentLayer->setAnchorPoint({0.f, 0.f});
-            m_content->addChild(m_tabsScroll);
-
-            auto menu = cocos2d::CCMenu::create();
-            menu->setContentSize({w, contentH});
-            menu->setAnchorPoint({0.f, 0.f});
-            menu->setPosition({0.f, 0.f});
-            m_tabsScroll->m_contentLayer->addChild(menu);
-
-            m_tabSprites.clear();
             for (int i = 0; i < static_cast<int>(all.size()); i++) {
-                auto sprite = makeButtonSprite(all[i].first, 74.f, "GJ_button_01.png", 24.f, 0.55f);
-                m_tabSprites.push_back(sprite);
-                auto tab = mk(sprite, [this, i] { this->scrollPaneTo(i); });
-                tab->setPosition({w / 2, contentH - 15.f - 32.f * static_cast<float>(i)});
+                bool on = i == m_page;
+                auto sprite = makeButtonSprite(all[i].first, 74.f, on ? "GJ_button_02.png" : "GJ_button_01.png", 24.f, 0.55f);
+                auto tab = mk(sprite, [this, i] {
+                    m_page = i;
+                    this->later();
+                });
+                tab->setPosition({x + w / 2, y + h - 17.f - 23.f * static_cast<float>(i)});
                 menu->addChild(tab);
-            }
-
-            if (m_savedTabs > 1e8f) m_tabsScroll->moveToTop();
-            else m_tabsScroll->m_contentLayer->setPositionY(std::clamp(m_savedTabs, h - contentH, 0.f));
-
-            m_activeTab = -1;
-            m_content->addChild(Ticker::create([this] { this->syncTabs(); }));
-        }
-
-        void syncTabs() {
-            if (!m_pane || m_sectionTop.empty()) return;
-            float top = m_paneViewH - m_paneContentH;
-            float scrolled = m_pane->m_contentLayer->getPositionY() - top;
-            int active = 0;
-            for (int i = 0; i < static_cast<int>(m_sectionTop.size()); i++) {
-                if (m_sectionTop[i] <= scrolled + 20.f) active = i;
-            }
-            if (scrolled >= m_paneContentH - m_paneViewH - 1.f) active = static_cast<int>(m_sectionTop.size()) - 1;
-            if (active == m_activeTab) return;
-            m_activeTab = active;
-            for (int i = 0; i < static_cast<int>(m_tabSprites.size()); i++) {
-                m_tabSprites[i]->updateBGImage(i == active ? "GJ_button_02.png" : "GJ_button_01.png");
             }
         }
 
         void refresh() override {
-            if (m_pane) m_savedPane = m_pane->m_contentLayer->getPositionY();
-            if (m_tabsScroll) m_savedTabs = m_tabsScroll->m_contentLayer->getPositionY();
-            m_pane = nullptr;
-            m_tabsScroll = nullptr;
-
             this->resetContent();
             auto menu = this->newMenu(m_content, m_w, m_h);
             this->buildTop(menu);
-            this->buildTabs();
-            this->buildPane();
+            this->buildTabs(menu);
+            this->buildPane(menu);
         }
 
     public:

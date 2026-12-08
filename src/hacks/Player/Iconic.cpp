@@ -866,12 +866,12 @@ namespace iconic {
 
             cocos2d::CCNode* sprite = makeLogo();
             if (sprite) {
-                sprite->setScale(34.f / sprite->getContentWidth());
+                sprite->setScale(31.f / sprite->getContentWidth());
             } else {
                 auto cube = SimplePlayer::create(0);
                 cube->updatePlayerFrame(GameManager::get()->activeIconForType(IconType::Cube), IconType::Cube);
                 sprite = geode::CircleButtonSprite::create(cube, geode::CircleBaseColor::Green, geode::CircleBaseSize::Medium);
-                sprite->setScale(34.f / sprite->getContentWidth());
+                sprite->setScale(31.f / sprite->getContentWidth());
             }
             auto button = gui::cocos::createSpriteExtra(sprite, [](auto) {
                 if (auto popup = iconicui::Menu::create()) popup->show();
@@ -882,7 +882,8 @@ namespace iconic {
             auto menu = cocos2d::CCMenu::create();
             menu->setID("iconic-menu"_spr);
             menu->setPosition({0.f, 0.f});
-            button->setPosition({winSize.width - 30.f, winSize.height - 90.f});
+            // under the other buttons of the left column (below the "customize" buttons)
+            button->setPosition({29.5f, 78.f});
             menu->addChild(button);
             this->addChild(menu, 20);
             return true;

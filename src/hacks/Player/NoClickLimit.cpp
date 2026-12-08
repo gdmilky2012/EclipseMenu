@@ -4,6 +4,7 @@
 #include <modules/hack/hack.hpp>
 #include <Geode/Geode.hpp>
 #include <Geode/modify/UILayer.hpp>
+#include <Geode/modify/PlayLayer.hpp>
 #include <set>
 
 // No Click Limit: GD only lets one finger control the player at the same time. With this
@@ -19,7 +20,7 @@ namespace eclipse::hacks::Player {
                 "player.noclicklimit.desc",
                 "Does not limit the taps to one finger: every extra finger on the screen counts as a click (like Always Limit Controls turned off, with any number of fingers)."
             );
-            gui::MenuTab::find("tab.player")->addToggle("player.noclicklimit")->setDescription()->handleKeybinds();
+            gui::MenuTab::find("tab.level")->addToggle("player.noclicklimit")->setDescription()->handleKeybinds();
         }
 
         void update() override {
@@ -40,8 +41,8 @@ namespace eclipse::hacks::Player {
             s_fingers.insert(id);
             if (others && m_gameLayer) {
                 // already holding: release and press again so the extra finger counts as a click
-                m_gameLayer->queueButton(1, false, false, 0.0);
-                m_gameLayer->queueButton(1, true, false, 0.0);
+                m_gameLayer->handleButton(false, 1, true);
+                m_gameLayer->handleButton(true, 1, true);
                 return true;
             }
             return UILayer::ccTouchBegan(touch, event);
@@ -52,6 +53,28 @@ namespace eclipse::hacks::Player {
             // keep holding while another finger is still down
             if (!s_fingers.empty()) return;
             UILayer::ccTouchEnded(touch, event);
+        }
+    };
+
+    // a respawn / pause / exit must never leave a finger behind (that kept the input held)
+    class $modify(NoClickLimitPlayHook, PlayLayer) {
+        ADD_HOOKS_DELEGATE("player.noclicklimit")
+
+        void resetLevel() {
+            s_fingers.clear();
+            PlayLayer::resetLevel();
+            this->handleButton(false, 1, true);
+            this->handleButton(false, 1, false);
+        }
+
+        void pauseGame(bool p0) {
+            s_fingers.clear();
+            PlayLayer::pauseGame(p0);
+        }
+
+        void onQuit() {
+            s_fingers.clear();
+            PlayLayer::onQuit();
         }
     };
 }
