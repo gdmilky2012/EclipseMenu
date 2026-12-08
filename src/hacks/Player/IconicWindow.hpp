@@ -345,9 +345,9 @@ namespace iconicui {
     static bool cfg(std::string const& key) { return config::get<bool>(key, false); }
 
     // chain button: "unlinked" = Player 2 has its own icons and colours; linked = P2 follows P1
-    static bool unlinked() { return cfg("iconic.unlinked"); }
+    static bool unlinked() { return true; }
     // same dual colours: P2 colours always equal P1 colours
-    static bool sdcOn() { return cfg("iconic.sdc"); }
+    static bool sdcOn() { return false; }
 
     static void copyColorsToP2() {
         auto c = colorsFor(false);
@@ -605,39 +605,6 @@ namespace iconicui {
                     b->setPosition({x, H - 49.8f});
                     m_content->addChild(b, 5);
                 }
-            }
-
-            // chain: closed = P2 follows P1, open = P2 has its own icons and colours
-            bool open = unlinked();
-            cocos2d::CCNode* chain = nullptr;
-            if (hasFrame("gj_linkBtn_001.png")) chain = cocos2d::CCSprite::createWithSpriteFrameName("gj_linkBtn_001.png");
-            else {
-                auto label = cocos2d::CCLabelBMFont::create("L", "goldFont.fnt");
-                chain = geode::CircleButtonSprite::create(label, open ? geode::CircleBaseColor::Blue : geode::CircleBaseColor::Green, geode::CircleBaseSize::Small);
-            }
-            chain->setScale(30.f / chain->getContentWidth());
-            if (open) if (auto sp = geode::cast::typeinfo_cast<cocos2d::CCSprite*>(chain)) sp->setColor({120, 200, 255});
-            auto chainBtn = mk(chain, [this, open] {
-                config::set("iconic.unlinked", !open);
-                if (open) mirrorP2FromP1(); // closing the chain again: P2 copies P1
-                this->later();
-            });
-            chainBtn->setPosition({W / 2, H - 32.4f});
-            menu->addChild(chainBtn);
-
-            // same dual colours: P2 uses exactly the colours of P1
-            bool same = sdcOn();
-            auto swap = same ? makeTex("eclipse-iconic-sdcon", kIconicSdcOnPng, kIconicSdcOnPngSize)
-                             : makeTex("eclipse-iconic-sdcoff", kIconicSdcOffPng, kIconicSdcOffPngSize);
-            if (swap) {
-                swap->setScale(30.f / swap->getContentWidth());
-                auto swapBtn = mk(swap, [this, same] {
-                    config::set("iconic.sdc", !same);
-                    if (!same) copyColorsToP2();
-                    this->later();
-                });
-                swapBtn->setPosition({W / 2, H - 64.4f});
-                menu->addChild(swapBtn);
             }
         }
 
@@ -899,6 +866,7 @@ namespace iconicui {
         enum class Kind { Toggle, Soon, Icons, Colours, Settings, Save, Load, Clear };
         struct Item { std::string key; std::string label; Kind kind = Kind::Toggle; };
 
+        std::string m_signature;
         bool m_p2 = false;
         float m_savedPane = 1e9f;
         float m_savedTabs = 1e9f;
@@ -911,10 +879,6 @@ namespace iconicui {
 
         static std::vector<std::pair<std::string, std::vector<Item>>> sections() {
             return {
-                {"Iconic", {
-                    {"", "Indicator Dot", Kind::Soon},
-                    {"", "Vanilla Progress Bar", Kind::Soon},
-                }},
                 {"Randomiser", {
                     {"player.iconicrandomiser", "Icon Randomiser"},
                     {"", "Icons", Kind::Icons},
@@ -959,7 +923,30 @@ namespace iconicui {
             if (!this->initBase(W, H, false)) return false;
             this->setID("iconic-menu-popup"_spr);
             this->refresh();
+            // icons changed in the picker show up here without reopening the menu
+            m_signature = this->signature();
+            this->addChild(Ticker::create([this] {
+                auto now = this->signature();
+                if (now != m_signature) {
+                    m_signature = now;
+                    this->refresh();
+                }
+            }));
             return true;
+        }
+
+        std::string signature() const {
+            std::string out = m_p2 ? "2" : "1";
+            for (auto type : kOrder) {
+                for (bool p2 : {false, true}) {
+                    out += fmt::format("|{}:{}:{}", curId(type, p2), curCustom(type, p2), p2 ? 1 : 0);
+                }
+            }
+            for (bool p2 : {false, true}) {
+                auto c = colorsFor(p2);
+                out += fmt::format("|{},{},{},{}", c.c1, c.c2, c.glow, c.glowCol);
+            }
+            return out;
         }
 
         void onItem(Item const& item) {
@@ -1026,7 +1013,7 @@ namespace iconicui {
             };
             int slot = 0;
             for (int i = 0; i < 14; i++) {
-                // trail, death effect, dash effect and ghost trail buttons were removed
+                // death effect, dash effect and ghost trail buttons were removed (the trail "special" button stays)
                 if (i >= 9 && i <= 12) continue;
                 cocos2d::CCNode* sprite = nullptr;
                 if (i == 9) {
