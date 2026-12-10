@@ -118,9 +118,10 @@ namespace eclipse::hacks::Level {
             auto playerColorInner = config::get<"level.showhitboxes.player_color_inner", gui::Color>(gui::Color(0, 1, 0.2f));
             auto playerColorRotated = config::get<"level.showhitboxes.player_color_rotated", gui::Color>(gui::Color(1, 1, 0));
 
-            auto fillAlpha = config::get<"level.showhitboxes.fillalpha", double>(0.25f);
-            auto fillAlphaToggle = config::get<"level.showhitboxes.fillalpha.toggle", bool>(true);
-            auto borderSize = config::get<"level.showhitboxes.bordersize", double>(0.25f);
+            // read straight from the config (not the cached variant): a changed value always applies
+            auto fillAlpha = static_cast<float>(config::get<double>("level.showhitboxes.fillalpha", 0.25));
+            auto fillAlphaToggle = config::get<bool>("level.showhitboxes.fillalpha.toggle", true);
+            auto borderSize = static_cast<float>(config::get<double>("level.showhitboxes.bordersize", 0.25));
             auto renderTriggers = config::get<"level.showhitboxes.showtriggers", bool>(false);
 
             auto solidColorFill = gui::Color(solidColor, fillAlphaToggle ? fillAlpha : 0.f);
