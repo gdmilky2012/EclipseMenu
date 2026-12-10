@@ -124,14 +124,14 @@ namespace eclipse::hacks::Level {
             auto borderSize = static_cast<float>(config::get<double>("level.showhitboxes.bordersize", 0.25));
             auto renderTriggers = config::get<"level.showhitboxes.showtriggers", bool>(false);
 
-            auto solidColorFill = gui::Color(solidColor, fillAlphaToggle ? fillAlpha : 0.f);
-            auto dangerColorFill = gui::Color(dangerColor, fillAlphaToggle ? fillAlpha : 0.f);
-            auto passableColorFill = gui::Color(passableColor, fillAlphaToggle ? fillAlpha : 0.f);
-            auto otherColorFill = gui::Color(otherColor, fillAlphaToggle ? fillAlpha : 0.f);
-            auto triggersColorFill = gui::Color(triggersColor, fillAlphaToggle ? fillAlpha : 0.f);
-            auto playerColorFill = gui::Color(playerColor, fillAlphaToggle ? fillAlpha : 0.f);
-            auto playerColorInnerFill = gui::Color(playerColorInner, fillAlphaToggle ? fillAlpha : 0.f);
-            auto playerColorRotatedFill = gui::Color(playerColorRotated, fillAlphaToggle ? fillAlpha : 0.f);
+            auto solidColorFill = gui::Color(solidColor, fillAlphaToggle ? fillAlpha * solidColor.a : 0.f);
+            auto dangerColorFill = gui::Color(dangerColor, fillAlphaToggle ? fillAlpha * dangerColor.a : 0.f);
+            auto passableColorFill = gui::Color(passableColor, fillAlphaToggle ? fillAlpha * passableColor.a : 0.f);
+            auto otherColorFill = gui::Color(otherColor, fillAlphaToggle ? fillAlpha * otherColor.a : 0.f);
+            auto triggersColorFill = gui::Color(triggersColor, fillAlphaToggle ? fillAlpha * triggersColor.a : 0.f);
+            auto playerColorFill = gui::Color(playerColor, fillAlphaToggle ? fillAlpha * playerColor.a : 0.f);
+            auto playerColorInnerFill = gui::Color(playerColorInner, fillAlphaToggle ? fillAlpha * playerColorInner.a : 0.f);
+            auto playerColorRotatedFill = gui::Color(playerColorRotated, fillAlphaToggle ? fillAlpha * playerColorRotated.a : 0.f);
 
             static bool bismuthEnabled = [] {
                 auto mod = geode::Loader::get()->getLoadedMod("iliashdz.bismuth");

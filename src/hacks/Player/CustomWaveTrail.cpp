@@ -80,6 +80,7 @@ namespace eclipse::hacks::Player {
             } else if (config::get<"player.customwavetrail.customcolor", bool>(false)) {
                 auto color = config::get<"player.customwavetrail.color", gui::Color>(gui::Colors::WHITE);
                 this->setColor(color.toCCColor3B());
+                this->setOpacity(static_cast<GLubyte>(color.a * 255.f));
             }
 
             auto pulse = config::get<"player.customwavetrail.pulse", bool>(true);

@@ -153,7 +153,8 @@ namespace eclipse::gui {
     #pragma region ColorComponent
 
     ColorComponent::ColorComponent(std::string title, std::string id, bool hasOpacity): m_id(std::move(id)),
-        m_title(std::move(title)), m_hasOpacity(hasOpacity) {
+        m_title(std::move(title)), m_hasOpacity(true) {
+        (void)hasOpacity; // every color picker now has an opacity slider
         m_type = ComponentType::Color;
     }
 

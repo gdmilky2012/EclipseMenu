@@ -16,6 +16,8 @@ namespace eclipse::hacks::Player {
     static std::map<int, int> s_touches;
     // the finger the game itself knows (its first one) per side, -1 = none
     static int s_owner[2] = {-1, -1};
+    // the touch object the game knows for that owner (kept alive until the game got its "ended")
+    static cocos2d::CCTouch* s_ownerTouch[2] = {nullptr, nullptr};
     // which player the game gave to a side (true = player 1), learned from the game's own first press
     static int s_sidePlayer[2] = {-1, -1};
     static int s_pendingSide = -1;
@@ -23,6 +25,10 @@ namespace eclipse::hacks::Player {
 
     static void clearFingers() {
         s_touches.clear();
+        for (auto& t : s_ownerTouch) {
+            if (t) t->release();
+            t = nullptr;
+        }
         s_owner[0] = s_owner[1] = -1;
         s_sidePlayer[0] = s_sidePlayer[1] = -1;
         s_pendingSide = -1;
@@ -69,18 +75,51 @@ namespace eclipse::hacks::Player {
             int side = 0;
             if (twoPlayer) side = touch->getLocation().x < cocos2d::CCDirector::get()->getWinSize().width / 2.f ? 0 : 1;
             int id = touch->getID();
+
+            // a touch id that is still registered means its "ended" never reached us: forget it
+            // (otherwise a ghost finger keeps the side held and later fingers are mishandled)
+            if (auto old = s_touches.find(id); old != s_touches.end()) {
+                int oldSide = old->second;
+                s_touches.erase(old);
+                if (s_owner[oldSide] == id) {
+                    if (s_ownerTouch[oldSide]) s_ownerTouch[oldSide]->release();
+                    s_ownerTouch[oldSide] = nullptr;
+                    s_owner[oldSide] = -1;
+                }
+            }
             s_touches[id] = side;
 
             if (s_owner[side] == -1) {
                 // the first finger of this side: the game handles it (and tells us which player it is)
                 s_owner[side] = id;
+                touch->retain();
+                s_ownerTouch[side] = touch;
                 s_pendingSide = side;
-                return UILayer::ccTouchBegan(touch, event);
+                bool ok = UILayer::ccTouchBegan(touch, event);
+                if (!ok) {
+                    // the game refused this finger (it will never get an "ended"): do not track it
+                    s_touches.erase(id);
+                    s_owner[side] = -1;
+                    s_ownerTouch[side]->release();
+                    s_ownerTouch[side] = nullptr;
+                    s_pendingSide = -1;
+                    // still count it as a click of its own
+                    sendButton(m_gameLayer, side, false);
+                    sendButton(m_gameLayer, side, true);
+                    s_touches[id] = side;
+                    return true;
+                }
+                return true;
             }
             // an extra finger: the game would ignore it, so click for it ourselves
             sendButton(m_gameLayer, side, false);
             sendButton(m_gameLayer, side, true);
             return true;
+        }
+
+        void ccTouchCancelled(cocos2d::CCTouch* touch, cocos2d::CCEvent* event) override {
+            // a cancelled finger is lifted as well
+            this->ccTouchEnded(touch, event);
         }
 
         void ccTouchEnded(cocos2d::CCTouch* touch, cocos2d::CCEvent* event) override {
@@ -92,11 +131,22 @@ namespace eclipse::hacks::Player {
             }
             int side = it->second;
             s_touches.erase(it);
-            if (s_owner[side] == id) {
-                s_owner[side] = -1;
-                UILayer::ccTouchEnded(touch, event);
+
+            // other fingers of this side are still down: keep holding. The finger the game knows
+            // gets its "ended" only when the last finger of the side is lifted, so a lifted finger
+            // never cancels a press of another finger.
+            for (auto const& entry : s_touches) {
+                if (entry.second == side) return;
             }
-            // every finger that is lifted releases the button (nothing may stay held)
+
+            if (s_owner[side] != -1 && s_ownerTouch[side]) {
+                auto owner = s_ownerTouch[side];
+                UILayer::ccTouchEnded(owner, event);
+                owner->release();
+                s_ownerTouch[side] = nullptr;
+            }
+            s_owner[side] = -1;
+            // make sure nothing stays held
             sendButton(m_gameLayer, side, false);
         }
     };

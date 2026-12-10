@@ -19,7 +19,8 @@ namespace eclipse::hacks::Global {
         bool fill = config::get<bool>("global.show-taps.fill", true);
         int radius = (config::get<double>("global.show-taps.scale", 0.5F) * 16.F);
         int segments = (config::get<double>("global.show-taps.scale", 0.5F) * 32.F);
-        auto color = config::get<gui::Color>("global.show-taps.color", gui::Colors::WHITE).toCCColor3B();
+        auto colorFull = config::get<gui::Color>("global.show-taps.color", gui::Colors::WHITE);
+        auto color = colorFull.toCCColor3B();
 
         int stroke = config::get<int>("global.show-taps.stroke", 0);
 
@@ -27,7 +28,7 @@ namespace eclipse::hacks::Global {
             glEnable(GL_LINE_SMOOTH);
             glHint(GL_LINE_SMOOTH_HINT, GL_NICEST);
         }*/
-        cocos2d::ccDrawColor4B(color.r, color.g, color.b, 255.F * ((float)config::get<int>("global.show-taps.opacity", 50) / 100.F));
+        cocos2d::ccDrawColor4B(color.r, color.g, color.b, 255.F * colorFull.a * ((float)config::get<int>("global.show-taps.opacity", 50) / 100.F));
         cocos2d::ccGLBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
         for (size_t i = 0; i < touchNodes.size();) {
             if (auto touch = touchNodes[i].lock()) {
