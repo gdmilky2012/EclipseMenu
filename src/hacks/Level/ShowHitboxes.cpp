@@ -1,3 +1,4 @@
+#include <array>
 #include <ranges>
 #include <modules/config/config.hpp>
 #include <modules/gui/color.hpp>
@@ -15,6 +16,21 @@
 
 namespace eclipse::hacks::Level {
     static bool s_isDead = false;
+
+    // the player's hitboxes at the exact moment of death: the player keeps moving in the
+    // rest of the frame, so reading the live position afterwards draws the box too far ahead
+    struct DeathSnapshot {
+        bool valid = false;
+        cocos2d::CCRect outer, inner;
+        bool hasBox = false;
+        std::array<cocos2d::CCPoint, 4> corners{};
+    };
+    static DeathSnapshot s_death[2];
+
+    static void clearDeathSnapshots() {
+        s_death[0].valid = false;
+        s_death[1].valid = false;
+    }
     static GameObject* s_collisionObject = nullptr;
 
     struct PlayerTrailEntry {
@@ -81,6 +97,7 @@ namespace eclipse::hacks::Level {
 
             s_isDead = false;
             s_collisionObject = nullptr;
+            clearDeathSnapshots();
 
             auto* drawNode = cocos2d::CCDrawNode::create();
             drawNode->setBlendFunc({GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA});
@@ -315,6 +332,18 @@ namespace eclipse::hacks::Level {
             auto const drawPlayer = [&](PlayerObject* player) {
                 if (!player) return;
 
+                int slot = player == m_player2 ? 1 : 0;
+                if (s_isDead && s_death[slot].valid) {
+                    auto const& snap = s_death[slot];
+                    if (snap.hasBox) {
+                        auto corners = snap.corners;
+                        drawNode->drawPolygon(corners.data(), 4, playerColorRotatedFill, borderSize, playerColorRotated);
+                    }
+                    drawRect(drawNode, snap.outer, playerColorFill, borderSize, playerColor);
+                    drawRect(drawNode, snap.inner, playerColorInnerFill, borderSize, playerColorInner);
+                    return;
+                }
+
                 auto rect1 = player->getObjectRect();
                 auto rect2 = player->getObjectRect(0.3f, 0.3f);
 
@@ -393,6 +422,7 @@ namespace eclipse::hacks::Level {
 
             s_isDead = false;
             s_collisionObject = nullptr;
+            clearDeathSnapshots();
 
             s_playerTrail1.clear();
             s_playerTrail2.clear();
@@ -410,8 +440,22 @@ namespace eclipse::hacks::Level {
         ENABLE_FIRST_HOOKS_ALL()
 
         void playerDestroyed(bool p0) {
-            if (auto* pl = utils::get<PlayLayer>())
-                s_isDead = this == pl->m_player1 || this == pl->m_player2;
+            if (auto* pl = utils::get<PlayLayer>()) {
+                bool p1 = this == pl->m_player1;
+                bool p2 = this == pl->m_player2;
+                s_isDead = p1 || p2;
+                if (p1 || p2) {
+                    auto& snap = s_death[p2 ? 1 : 0];
+                    snap.outer = this->getObjectRect();
+                    snap.inner = this->getObjectRect(0.3f, 0.3f);
+                    snap.hasBox = false;
+                    if (auto ob = this->m_orientedBox) {
+                        snap.hasBox = true;
+                        for (int i = 0; i < 4; i++) snap.corners[i] = ob->m_corners[i];
+                    }
+                    snap.valid = true;
+                }
+            }
             PlayerObject::playerDestroyed(p0);
         }
 
@@ -444,6 +488,7 @@ namespace eclipse::hacks::Level {
 
             s_isDead = false;
             s_collisionObject = nullptr;
+            clearDeathSnapshots();
 
             s_playerTrail1.clear();
             s_playerTrail2.clear();
