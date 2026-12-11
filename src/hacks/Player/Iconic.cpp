@@ -803,6 +803,9 @@ namespace iconic {
         }
     };
 
+    // true while the garage was opened from the pause menu (back must return to the pause menu)
+    static bool s_garageFromPause = false;
+
     class $modify(IconicPauseLayerHook, PauseLayer) {
         void customSetup() override {
             PauseLayer::customSetup();
@@ -837,7 +840,9 @@ namespace iconic {
 
             // the pause button now opens the normal garage; the Iconic features live behind a button there
             auto button = gui::cocos::createSpriteExtra(sprite, [](auto) {
+                s_garageFromPause = true; // read by the garage's init, which runs inside scene()
                 auto scene = GJGarageLayer::scene();
+                s_garageFromPause = false;
                 if (scene) cocos2d::CCDirector::get()->pushScene(cocos2d::CCTransitionFade::create(0.5f, scene));
             });
             button->setID("iconic-button"_spr);
@@ -860,7 +865,23 @@ namespace iconic {
     };
 
     class $modify(IconicGarageHook, GJGarageLayer) {
+        struct Fields {
+            bool m_fromPause = false;
+        };
+
+        // opened from the pause menu: going back pops to the level (pause menu), not the main menu
+        void onBack(cocos2d::CCObject* sender) {
+            if (m_fields->m_fromPause) {
+                m_fields->m_fromPause = false;
+                cocos2d::CCDirector::get()->popSceneWithTransition(0.5f, PopTransition::kPopTransitionFade);
+                return;
+            }
+            GJGarageLayer::onBack(sender);
+        }
+
         bool init() override {
+            m_fields->m_fromPause = s_garageFromPause;
+            s_garageFromPause = false;
             if (!GJGarageLayer::init()) return false;
             if (!config::get<bool>("player.iconic", false)) return true;
 
