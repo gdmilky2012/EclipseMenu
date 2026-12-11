@@ -873,7 +873,7 @@ namespace iconic {
         void onBack(cocos2d::CCObject* sender) {
             if (m_fields->m_fromPause) {
                 m_fields->m_fromPause = false;
-                cocos2d::CCDirector::get()->popSceneWithTransition(0.5f, PopTransition::kPopTransitionFade);
+                cocos2d::CCDirector::get()->popSceneWithTransition(0.5f, cocos2d::PopTransition::kPopTransitionFade);
                 return;
             }
             GJGarageLayer::onBack(sender);
