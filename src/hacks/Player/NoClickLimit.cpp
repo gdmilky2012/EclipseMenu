@@ -73,11 +73,18 @@ namespace eclipse::hacks::Player {
 
         bool ccTouchBegan(cocos2d::CCTouch* touch, cocos2d::CCEvent* event) override {
             bool twoPlayer = m_gameLayer && m_gameLayer->m_levelSettings && m_gameLayer->m_levelSettings->m_twoPlayerMode;
-            // platformer levels: the left half of the screen is the move left/right area, which the
-            // game already handles with any number of fingers. Only the jump half (right) is ours.
-            if (m_gameLayer && m_gameLayer->m_isPlatformer
-                && touch->getLocation().x < cocos2d::CCDirector::get()->getWinSize().width / 2.f) {
-                return UILayer::ccTouchBegan(touch, event);
+            // platformer levels: the lower-left corner is the move (arrow) area, which the game handles
+            // itself. The rest of the left half is a jump area (it only reacts to a 2nd finger in the
+            // game), so that one is handled here, like the right half.
+            bool platLeftJump = false;
+            if (m_gameLayer && m_gameLayer->m_isPlatformer) {
+                auto loc = touch->getLocation();
+                auto ws = cocos2d::CCDirector::get()->getWinSize();
+                if (loc.x < ws.width / 2.f) {
+                    bool walkArea = loc.x < ws.width * 0.33f && loc.y < ws.height * 0.5f;
+                    if (walkArea) return UILayer::ccTouchBegan(touch, event);
+                    platLeftJump = true;
+                }
             }
             int side = 0;
             if (twoPlayer) side = touch->getLocation().x < cocos2d::CCDirector::get()->getWinSize().width / 2.f ? 0 : 1;
@@ -95,6 +102,13 @@ namespace eclipse::hacks::Player {
                 }
             }
             s_touches[id] = side;
+
+            if (platLeftJump) {
+                // no finger owned by the game: every finger here is a press of its own
+                sendButton(m_gameLayer, side, false);
+                sendButton(m_gameLayer, side, true);
+                return true;
+            }
 
             if (s_owner[side] == -1) {
                 // the first finger of this side: the game handles it (and tells us which player it is)
