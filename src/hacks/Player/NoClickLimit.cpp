@@ -6,6 +6,7 @@
 #include <Geode/modify/UILayer.hpp>
 #include <Geode/modify/PlayLayer.hpp>
 #include <Geode/modify/GJBaseGameLayer.hpp>
+#include <Geode/modify/CCTouchDispatcher.hpp>
 #include <map>
 
 // No Click Limit: GD only lets one finger control the player at the same time. With this
@@ -117,11 +118,6 @@ namespace eclipse::hacks::Player {
             return true;
         }
 
-        void ccTouchCancelled(cocos2d::CCTouch* touch, cocos2d::CCEvent* event) override {
-            // a cancelled finger is lifted as well
-            this->ccTouchEnded(touch, event);
-        }
-
         void ccTouchEnded(cocos2d::CCTouch* touch, cocos2d::CCEvent* event) override {
             int id = touch->getID();
             auto it = s_touches.find(id);
@@ -182,6 +178,25 @@ namespace eclipse::hacks::Player {
         void onQuit() {
             clearFingers();
             PlayLayer::onQuit();
+        }
+    };
+
+    // iOS cancels every touch at once (for example when a 6th finger lands): nothing may stay held.
+    // This hooks the dispatcher (the same way Show Taps does) instead of UILayer::ccTouchCancelled.
+    class $modify(NoClickLimitCancelHook, cocos2d::CCTouchDispatcher) {
+        ADD_HOOKS_DELEGATE("player.noclicklimit")
+
+        void touches(cocos2d::CCSet* touches, cocos2d::CCEvent* event, unsigned int touchType) {
+            CCTouchDispatcher::touches(touches, event, touchType);
+            if (touchType != cocos2d::CCTOUCHCANCELLED) return;
+
+            bool any = !s_touches.empty() || s_owner[0] != -1 || s_owner[1] != -1;
+            if (!any) return;
+            if (auto layer = PlayLayer::get()) {
+                sendButton(layer, 0, false);
+                sendButton(layer, 1, false);
+            }
+            clearFingers();
         }
     };
 }
