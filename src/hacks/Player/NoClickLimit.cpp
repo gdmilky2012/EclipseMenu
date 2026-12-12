@@ -73,6 +73,12 @@ namespace eclipse::hacks::Player {
 
         bool ccTouchBegan(cocos2d::CCTouch* touch, cocos2d::CCEvent* event) override {
             bool twoPlayer = m_gameLayer && m_gameLayer->m_levelSettings && m_gameLayer->m_levelSettings->m_twoPlayerMode;
+            // platformer levels: the left half of the screen is the move left/right area, which the
+            // game already handles with any number of fingers. Only the jump half (right) is ours.
+            if (m_gameLayer && m_gameLayer->m_isPlatformer
+                && touch->getLocation().x < cocos2d::CCDirector::get()->getWinSize().width / 2.f) {
+                return UILayer::ccTouchBegan(touch, event);
+            }
             int side = 0;
             if (twoPlayer) side = touch->getLocation().x < cocos2d::CCDirector::get()->getWinSize().width / 2.f ? 0 : 1;
             int id = touch->getID();
