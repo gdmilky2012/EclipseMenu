@@ -271,6 +271,14 @@ namespace iconic {
         s_p2Col1 = s_p2Col2 = s_p2GlowCol = s_p2Glow = -1;
     }
 
+    // the randomiser really changes your icons: forget the "original" ones so nothing is put back
+    // when the level is left
+    static void commitChanges() {
+        s_originalVanilla.clear();
+        s_originalCustom.clear();
+        s_colorsChanged = false;
+    }
+
     // ---------------------------------------------------------------- randomiser
     static std::mt19937& rng() {
         static std::mt19937 gen{std::random_device{}()};
@@ -427,10 +435,14 @@ namespace iconic {
                     }
                 }
                 s_lastSet = index;
-                if (applySet(index)) return;
+                if (applySet(index)) {
+                    commitChanges();
+                    return;
+                }
             }
         }
         randomise();
+        commitChanges();
     }
 
     // ---------------------------------------------------------------- hooks helpers (Player 2)
@@ -871,6 +883,8 @@ namespace iconic {
 
     // true while the garage was opened from the pause menu (back must return to the pause menu)
     static bool s_garageFromPause = false;
+    // the game remembers which scene a level was started from (to return there); the garage overwrites it
+    static int s_savedSceneEnum = -1;
 
     // The garage is a separate scene: when it is closed the old scene enters again and the game
     // starts running behind the pause menu. Pause the level again as soon as that happens.
@@ -892,6 +906,7 @@ namespace iconic {
             cocos2d::CCNode::onEnter();
             if (!m_armed) return;
             m_armed = false;
+            if (s_savedSceneEnum >= 0) GameManager::get()->m_sceneEnum = s_savedSceneEnum;
             geode::queueInMainThread([] {
                 if (auto playLayer = PlayLayer::get()) playLayer->pauseSchedulerAndActions();
             });
@@ -935,6 +950,7 @@ namespace iconic {
             if (watcher) this->addChild(watcher);
             auto button = gui::cocos::createSpriteExtra(sprite, [watcher = geode::Ref<RepauseWatcher>(watcher)](auto) {
                 if (watcher) watcher->m_armed = true;
+                s_savedSceneEnum = GameManager::get()->m_sceneEnum;
                 s_garageFromPause = true; // read by the garage's init, which runs inside scene()
                 auto scene = GJGarageLayer::scene();
                 s_garageFromPause = false;
@@ -968,6 +984,7 @@ namespace iconic {
         void onBack(cocos2d::CCObject* sender) {
             if (m_fields->m_fromPause) {
                 m_fields->m_fromPause = false;
+                if (s_savedSceneEnum >= 0) GameManager::get()->m_sceneEnum = s_savedSceneEnum;
                 cocos2d::CCDirector::get()->popSceneWithTransition(0.5f, cocos2d::PopTransition::kPopTransitionFade);
                 return;
             }
