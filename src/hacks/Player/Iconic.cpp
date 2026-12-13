@@ -146,6 +146,36 @@ namespace iconic {
         }
     }
 
+    // the icon type of the gamemode a player object is in right now
+    static IconType currentType(PlayerObject* player) {
+        if (player->m_isShip) return IconType::Ship;
+        if (player->m_isBall) return IconType::Ball;
+        if (player->m_isBird) return IconType::Ufo;
+        if (player->m_isDart) return IconType::Wave;
+        if (player->m_isRobot) return IconType::Robot;
+        if (player->m_isSpider) return IconType::Spider;
+        if (player->m_isSwing) return IconType::Swing;
+        return IconType::Cube;
+    }
+
+    // puts the icon of the player's current gamemode back on screen (after another type was updated)
+    static void refreshCurrent(PlayerObject* player, IconType justUpdated) {
+        auto cur = currentType(player);
+        if (cur == justUpdated) return;
+        int id = GameManager::get()->activeIconForType(cur);
+        IconInfo* info = more_icons::activeIcon(cur);
+        if (player->m_isSecondPlayer) {
+            if (auto it = s_p2Icon.find(cur); it != s_p2Icon.end()) {
+                id = it->second;
+                info = nullptr;
+            } else if (auto ic = s_p2Custom.find(cur); ic != s_p2Custom.end()) {
+                info = more_icons::getIcon(ic->second, cur);
+            }
+        }
+        callUpdate(player, cur, id);
+        if (info) more_icons::updatePlayerObject(player, info);
+    }
+
     // ---------------------------------------------------------------- applying icons
     static void applyToPlayers(IconType type, int id, IconInfo* custom) {
         auto playLayer = utils::get<PlayLayer>();
@@ -156,6 +186,10 @@ namespace iconic {
             if (player->m_isSecondPlayer && p2Overrides(type)) continue;
             callUpdate(player, type, id);
             if (custom) more_icons::updatePlayerObject(player, custom);
+            // updating another gamemode's icon (applying a whole set / the randomiser updates every
+            // gamemode, the swing last) must not leave that icon on screen: show the icon of the
+            // gamemode the player is in right now again
+            refreshCurrent(player, type);
         }
     }
 
@@ -838,6 +872,32 @@ namespace iconic {
     // true while the garage was opened from the pause menu (back must return to the pause menu)
     static bool s_garageFromPause = false;
 
+    // The garage is a separate scene: when it is closed the old scene enters again and the game
+    // starts running behind the pause menu. Pause the level again as soon as that happens.
+    class RepauseWatcher : public cocos2d::CCNode {
+    public:
+        bool m_armed = false;
+
+        static RepauseWatcher* create() {
+            auto ret = new RepauseWatcher();
+            if (ret->init()) {
+                ret->autorelease();
+                return ret;
+            }
+            delete ret;
+            return nullptr;
+        }
+
+        void onEnter() override {
+            cocos2d::CCNode::onEnter();
+            if (!m_armed) return;
+            m_armed = false;
+            geode::queueInMainThread([] {
+                if (auto playLayer = PlayLayer::get()) playLayer->pauseSchedulerAndActions();
+            });
+        }
+    };
+
     class $modify(IconicPauseLayerHook, PauseLayer) {
         void customSetup() override {
             PauseLayer::customSetup();
@@ -871,7 +931,10 @@ namespace iconic {
             }
 
             // the pause button now opens the normal garage; the Iconic features live behind a button there
-            auto button = gui::cocos::createSpriteExtra(sprite, [](auto) {
+            auto watcher = RepauseWatcher::create();
+            if (watcher) this->addChild(watcher);
+            auto button = gui::cocos::createSpriteExtra(sprite, [watcher = geode::Ref<RepauseWatcher>(watcher)](auto) {
+                if (watcher) watcher->m_armed = true;
                 s_garageFromPause = true; // read by the garage's init, which runs inside scene()
                 auto scene = GJGarageLayer::scene();
                 s_garageFromPause = false;
