@@ -1,3 +1,4 @@
+#include <Geode/binding/EditorPauseLayer.hpp>
 #include "float-button.hpp"
 #include <modules/config/config.hpp>
 #include <modules/utils/SingletonCache.hpp>
@@ -72,7 +73,7 @@ namespace eclipse::gui {
         m_maxOpacity = config::get<double>("float-btn.max-opacity", 1.f);
         m_minOpacity = config::get<double>("float-btn.min-opacity", 0.5f);
         m_showInLevel = config::get<bool>("float-btn.show-in-level", false);
-        m_showInEditor = config::get<bool>("float-btn.show-in-editor", true);
+        m_showInEditor = config::get<bool>("float-btn.show-in-editor", false);
 
         // add delegates
         config::addDelegate("float-btn.max-opacity", [this] {
@@ -85,7 +86,7 @@ namespace eclipse::gui {
             m_showInLevel = config::get<bool>("float-btn.show-in-level", false);
         });
         config::addDelegate("float-btn.show-in-editor", [this] {
-            m_showInEditor = config::get<bool>("float-btn.show-in-editor", true);
+            m_showInEditor = config::get<bool>("float-btn.show-in-editor", false);
         });
         config::addDelegate("float-btn.scale", [this] {
             this->setScale(config::get<double>("float-btn.scale", 0.25f));
@@ -160,8 +161,20 @@ namespace eclipse::gui {
         if (auto pl = utils::get<PlayLayer>(); !m_showInLevel && pl)
             return !pl->m_isPaused && !pl->m_hasCompletedLevel;
 
-        if (auto le = utils::get<LevelEditorLayer>(); !m_showInEditor && le)
-            return !le->m_editorUI->m_isPaused;
+        if (!m_showInEditor) {
+            // detect the editor through the running scene (more reliable than the cached singleton)
+            auto scene = cocos2d::CCDirector::get()->getRunningScene();
+            LevelEditorLayer* le = nullptr;
+            if (scene) le = scene->getChildByType<LevelEditorLayer>(0);
+            if (!le) le = utils::get<LevelEditorLayer>();
+            if (le) {
+                // only show the button while the editor's pause menu is open
+                if (scene && scene->getChildByType<EditorPauseLayer>(0)) return false;
+                if (le->getChildByType<EditorPauseLayer>(0)) return false;
+                if (le->m_editorUI && le->m_editorUI->getChildByType<EditorPauseLayer>(0)) return false;
+                return true;
+            }
+        }
 
         return false;
     }
