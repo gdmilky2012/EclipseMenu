@@ -401,9 +401,23 @@ namespace iconicui {
                 auto button = mk(sprite, [this, sprite, key] {
                     config::set(key, !cfg(key));
                     styleToggle(sprite, cfg(key));
+                    if (m_settings && key == "player.iconicrandomiser.sets") {
+                        // show / hide the "Choose Icon Set" button next to it
+                        geode::Ref<OptionsPopup> self = this;
+                        geode::queueInMainThread([self] { self->refresh(); });
+                    }
                 });
                 button->setPosition({m_w / 2 + (i % 2 == 0 ? -92.f : 92.f), m_h - 72.f - (i / 2) * 35.f});
                 menu->addChild(button);
+
+                if (m_settings && key == "player.iconicrandomiser.sets" && on) {
+                    auto choose = makeButtonSprite("Choose Icon Set", 140.f, "GJ_button_01.png");
+                    auto chooseBtn = mk(choose, [] {
+                        if (auto popup = IconicSetsPopup::create(true)) popup->show();
+                    });
+                    chooseBtn->setPosition({m_w / 2 + 92.f, m_h - 72.f - (i / 2) * 35.f});
+                    menu->addChild(chooseBtn);
+                }
             }
 
             if (m_settings) {

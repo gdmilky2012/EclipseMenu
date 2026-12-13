@@ -245,6 +245,8 @@ namespace iconic {
 
     // ---------------------------------------------------------------- icon sets (saved looks used by the randomiser)
     static int setCount() { return config::get<int>("iconic.sets.count", 0); }
+    // sets ticked in "Choose Icon Set" (all of them by default) are the ones the Icon Set Randomiser uses
+    static bool setSelected(int index) { return config::get<bool>(fmt::format("iconic.setsel.{}", index), true); }
 
     static std::string serializeCurrent() {
         auto gm = GameManager::get();
@@ -260,6 +262,7 @@ namespace iconic {
     static void saveCurrentSet() {
         int n = setCount();
         config::set(fmt::format("iconic.set.{}", n), serializeCurrent());
+        config::set(fmt::format("iconic.setsel.{}", n), true);
         config::set("iconic.sets.count", n + 1);
     }
 
@@ -371,16 +374,27 @@ namespace iconic {
 
         int count = setCount();
         if (config::get<bool>("player.iconicrandomiser.sets", false) && count > 0) {
-            int index = 0;
-            if (count > 1) {
-                bool noRepeat = config::get<bool>("player.iconicrandomiser.consecutive", false);
-                for (int tries = 0; tries < 50; tries++) {
-                    index = static_cast<int>(rng()() % static_cast<unsigned>(count));
-                    if (!noRepeat || index != s_lastSet) break;
-                }
+            // only the sets ticked in "Choose Icon Set" (all saved sets are ticked by default)
+            std::vector<int> pool;
+            for (int i = 0; i < count; i++) {
+                if (setSelected(i)) pool.push_back(i);
             }
-            s_lastSet = index;
-            if (applySet(index)) return;
+            // nothing ticked = every saved set is used
+            if (pool.empty()) {
+                for (int i = 0; i < count; i++) pool.push_back(i);
+            }
+            if (!pool.empty()) {
+                int index = pool[0];
+                if (pool.size() > 1) {
+                    bool noRepeat = config::get<bool>("player.iconicrandomiser.consecutive", false);
+                    for (int tries = 0; tries < 50; tries++) {
+                        index = pool[rng()() % pool.size()];
+                        if (!noRepeat || index != s_lastSet) break;
+                    }
+                }
+                s_lastSet = index;
+                if (applySet(index)) return;
+            }
         }
         randomise();
     }
@@ -494,6 +508,7 @@ namespace iconic {
         int n = setCount();
         for (int i = index; i + 1 < n; i++) {
             config::set(fmt::format("iconic.set.{}", i), config::get<std::string>(fmt::format("iconic.set.{}", i + 1), ""));
+            config::set(fmt::format("iconic.setsel.{}", i), setSelected(i + 1));
         }
         if (n > 0) config::set("iconic.sets.count", n - 1);
     }
@@ -506,6 +521,7 @@ namespace iconic {
         static constexpr int PER_PAGE = 5;
 
         int m_page = 0;
+        bool m_choose = false; // "Choose Icon Set": a checkbox per set instead of Load / X
         cocos2d::CCNode* m_content = nullptr;
 
         bool init() {
@@ -544,7 +560,7 @@ namespace iconic {
             menu->setPosition({0.f, 0.f});
             m_content->addChild(menu);
 
-            auto title = cocos2d::CCLabelBMFont::create("Load Icon Set", "bigFont.fnt");
+            auto title = cocos2d::CCLabelBMFont::create(m_choose ? "Choose Icon Set" : "Load Icon Set", "bigFont.fnt");
             title->setScale(0.6f);
             title->setPosition({W / 2, H - 28.f});
             m_content->addChild(title);
@@ -590,6 +606,21 @@ namespace iconic {
                     icon->setScale(0.7f);
                     icon->setPosition({100.f + i * 38.f, y});
                     m_content->addChild(icon);
+                }
+
+                if (m_choose) {
+                    auto box = cocos2d::CCSprite::createWithSpriteFrameName(setSelected(index) ? "GJ_checkOn_001.png" : "GJ_checkOff_001.png");
+                    box->setScale(1.1f);
+                    auto boxBtn = this->makeButton(box, [index, box] {
+                        bool now = !setSelected(index);
+                        config::set(fmt::format("iconic.setsel.{}", index), now);
+                        if (auto frame = cocos2d::CCSpriteFrameCache::get()->spriteFrameByName(now ? "GJ_checkOn_001.png" : "GJ_checkOff_001.png")) {
+                            box->setDisplayFrame(frame);
+                        }
+                    });
+                    boxBtn->setPosition({W - 58.f, y});
+                    menu->addChild(boxBtn);
+                    continue;
                 }
 
                 auto load = ButtonSprite::create("Load", 50, true, "bigFont.fnt", "GJ_button_01.png", 24.f, 0.5f);
@@ -638,8 +669,9 @@ namespace iconic {
         }
 
     public:
-        static IconicSetsPopup* create() {
+        static IconicSetsPopup* create(bool choose = false) {
             auto ret = new IconicSetsPopup();
+            ret->m_choose = choose;
             if (ret->init()) {
                 ret->autorelease();
                 return ret;
