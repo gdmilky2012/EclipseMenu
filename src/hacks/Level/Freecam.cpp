@@ -11,7 +11,7 @@
 #include <map>
 
 // Freecam (like Echo): three small buttons appear on the left of the level.
-//   - the move pad: hold it and push in a direction to move the camera (a quick tap resets the camera)
+//   - the move pad: hold it and push in a direction to move the camera 
 //   - "-" and "+": zoom out / in (hold to keep zooming)
 // The camera is detached from the player while it is on, and the rest of the screen still plays the
 // level normally. The whole picture is zoomed (ground and background too), not just the objects.
@@ -108,10 +108,8 @@ namespace eclipse::hacks::Level {
         }
 
         static bool pauseZoomOn(PlayLayer* pl) {
-            // pinch / drag also works with Freecam on (the buttons stay available too)
-            return pl && pl->m_isPaused
-                && (config::get<"level.pausezoom", bool>(false) || config::get<"level.freecam", bool>(false))
-                && pauseIsHidden();
+            // pinch / drag with the pause menu hidden is part of Freecam
+            return pl && pl->m_isPaused && config::get<"level.freecam", bool>(false) && pauseIsHidden();
         }
 
         static bool menuOpen() {
@@ -146,39 +144,52 @@ namespace eclipse::hacks::Level {
 
             auto root = cocos2d::CCNode::create();
             root->setID("freecam-controls"_spr);
-            root->setZOrder(2000);
 
-            auto addBox = [root](cocos2d::CCPoint center, float size, char const* text, float textScale) {
-                auto border = cocos2d::CCLayerColor::create({255, 255, 255, 200}, size, size);
-                border->setPosition(ccp(center.x - size / 2.f, center.y - size / 2.f));
-                root->addChild(border);
-                auto inner = cocos2d::CCLayerColor::create({10, 20, 120, 170}, size - 3.f, size - 3.f);
-                inner->setPosition(ccp(center.x - size / 2.f + 1.5f, center.y - size / 2.f + 1.5f));
-                root->addChild(inner);
-                if (text && *text) {
-                    auto label = cocos2d::CCLabelBMFont::create(text, "bigFont.fnt");
-                    label->setScale(textScale);
-                    label->setPosition(center);
-                    root->addChild(label);
-                }
+            auto draw = cocos2d::CCDrawNode::create();
+            root->addChild(draw);
+
+            auto white = cocos2d::ccc4f(1.f, 1.f, 1.f, 1.f);
+            auto box = [draw, white](cocos2d::CCPoint c, float size, cocos2d::ccColor4F fill) {
+                float h = size / 2.f;
+                cocos2d::CCPoint v[4] = {
+                    ccp(c.x - h, c.y - h), ccp(c.x + h, c.y - h), ccp(c.x + h, c.y + h), ccp(c.x - h, c.y + h)
+                };
+                draw->drawPolygon(v, 4, fill, 1.3f, white);
+            };
+            auto solid = [draw, white](cocos2d::CCPoint c, float w, float h) {
+                cocos2d::CCPoint v[4] = {
+                    ccp(c.x - w / 2.f, c.y - h / 2.f), ccp(c.x + w / 2.f, c.y - h / 2.f),
+                    ccp(c.x + w / 2.f, c.y + h / 2.f), ccp(c.x - w / 2.f, c.y + h / 2.f)
+                };
+                draw->drawPolygon(v, 4, white, 0.f, white);
+            };
+            auto tri = [draw, white](cocos2d::CCPoint a, cocos2d::CCPoint b, cocos2d::CCPoint c) {
+                cocos2d::CCPoint v[3] = {a, b, c};
+                draw->drawPolygon(v, 3, white, 0.f, white);
             };
 
+            // move pad: dark blue square, white outline, four-way arrow
             auto pc = padCenter();
-            addBox(pc, PAD_SIZE, "", 1.f);
-            // four arrows on the pad
-            auto addArrow = [root, pc](char const* text, float dx, float dy) {
-                auto label = cocos2d::CCLabelBMFont::create(text, "bigFont.fnt");
-                label->setScale(0.45f);
-                label->setPosition(ccp(pc.x + dx, pc.y + dy));
-                root->addChild(label);
-            };
-            addArrow("<", -16.f, 0.f);
-            addArrow(">", 16.f, 0.f);
-            addArrow("^", 0.f, 15.f);
-            addArrow("v", 0.f, -15.f);
-            addBox(minusCenter(), BTN_SIZE, "-", 0.7f);
-            addBox(plusCenter(), BTN_SIZE, "+", 0.7f);
+            box(pc, PAD_SIZE, cocos2d::ccc4f(0.05f, 0.12f, 0.6f, 0.85f));
+            solid(pc, 22.f, 3.4f);
+            solid(pc, 3.4f, 22.f);
+            const float t = 6.f;   // arrow head half width
+            const float r = 15.f;  // arrow tip distance
+            tri(ccp(pc.x + r, pc.y), ccp(pc.x + r - 8.f, pc.y + t), ccp(pc.x + r - 8.f, pc.y - t));
+            tri(ccp(pc.x - r, pc.y), ccp(pc.x - r + 8.f, pc.y + t), ccp(pc.x - r + 8.f, pc.y - t));
+            tri(ccp(pc.x, pc.y + r), ccp(pc.x - t, pc.y + r - 8.f), ccp(pc.x + t, pc.y + r - 8.f));
+            tri(ccp(pc.x, pc.y - r), ccp(pc.x - t, pc.y - r + 8.f), ccp(pc.x + t, pc.y - r + 8.f));
 
+            // zoom buttons: outlined squares with a thick - and +
+            auto mc = minusCenter();
+            auto pl2 = plusCenter();
+            box(mc, BTN_SIZE, cocos2d::ccc4f(0.05f, 0.12f, 0.6f, 0.3f));
+            box(pl2, BTN_SIZE, cocos2d::ccc4f(0.05f, 0.12f, 0.6f, 0.3f));
+            solid(mc, 14.f, 2.6f);
+            solid(pl2, 14.f, 2.6f);
+            solid(pl2, 2.6f, 14.f);
+
+            root->setZOrder(5000);
             scene->addChild(root, 5000);
             s_overlay = root;
         }
@@ -298,17 +309,11 @@ namespace eclipse::hacks::Level {
             i18n::addExtra("level.freecam", "Freecam");
             i18n::addExtra(
                 "level.freecam.desc",
-                "Detaches the camera from the player and shows move and zoom buttons on the left of the level: hold the pad to move the camera (tap it to reset), - and + to zoom. The rest of the screen still plays the level."
-            );
-            i18n::addExtra("level.pausezoom", "Pause Zoom");
-            i18n::addExtra(
-                "level.pausezoom.desc",
-                "When the pause menu is hidden (the game's eye button or Hide Pause Menu) you can drag and pinch the level to look around where you paused. The view returns to normal when you resume."
+                "Detaches the camera from the player and shows move and zoom buttons on the left of the level: hold the pad to move the camera, - and + to zoom. The rest of the screen still plays the level. With the pause menu hidden you can also drag and pinch the level."
             );
 
             auto tab = gui::MenuTab::find("tab.level");
             tab->addToggle("level.freecam")->handleKeybinds()->setDescription();
-            tab->addToggle("level.pausezoom")->handleKeybinds()->setDescription();
         }
 
         void update() override {
@@ -386,12 +391,6 @@ namespace eclipse::hacks::Level {
                         }
                     } else { // ended / cancelled
                         if (id == s_padId) {
-                            // a quick tap without pushing: back to the normal camera
-                            if (touchType == cocos2d::CCTOUCHENDED && s_padTime < 0.3f && s_padMax < 0.3f) {
-                                resetView();
-                                s_frozen = true;
-                                if (pl->m_objectLayer) s_frozenObj = pl->m_objectLayer->getPosition();
-                            }
                             s_padId = -1;
                             s_padVec = ccp(0.f, 0.f);
                         }
