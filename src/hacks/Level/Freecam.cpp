@@ -211,8 +211,8 @@ namespace eclipse::hacks::Level {
 
         void freecamStep() {
             auto base = static_cast<GJBaseGameLayer*>(this);
-            auto pl = typeinfo_cast<PlayLayer*>(base);
-            if (!pl || pl != PlayLayer::get() || currentMode() != 1) return;
+            auto pl = PlayLayer::get();
+            if (!pl || static_cast<GJBaseGameLayer*>(pl) != base || currentMode() != 1) return;
 
             if (!s_fcActive) {
                 // start from where the camera is right now
