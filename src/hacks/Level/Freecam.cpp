@@ -69,17 +69,37 @@ namespace eclipse::hacks::Level {
 
         // visibility pass for OUR view (wider than the screen so nothing near the edges is missed)
         static void cullVisibility(GJBaseGameLayer* layer) {
+            if (!layer || !layer->m_objectLayer) return;
             auto& gs = layer->m_gameState;
+            auto obj = layer->m_objectLayer;
             auto oldPos = gs.m_cameraPosition;
             float oldZoom = gs.m_cameraZoom;
-            float cullZoom = std::min(s_zoom, 1.f) * 0.6f;
+            float oldTarget = gs.m_targetCameraZoom;
+            float oldLast = gs.m_lastCameraZoom;
+            auto oldOPos = obj->getPosition();
+            float oldOScale = obj->getScale();
+
+            // the culling reads the camera from the game state AND from the object layer, so give it a
+            // consistent, wider view (never smaller than the screen) centred on our view
+            float cullZoom = std::min(s_zoom, 1.f) * 0.5f;
             auto win = cocos2d::CCDirector::get()->getWinSize();
-            gs.m_cameraPosition = ccp(s_pos.x + win.width / (2.f * s_zoom) - win.width / (2.f * cullZoom),
-                                      s_pos.y + win.height / (2.f * s_zoom) - win.height / (2.f * cullZoom));
+            auto cullPos = ccp(s_pos.x + win.width / (2.f * s_zoom) - win.width / (2.f * cullZoom),
+                               s_pos.y + win.height / (2.f * s_zoom) - win.height / (2.f * cullZoom));
+            gs.m_cameraPosition = cullPos;
             gs.m_cameraZoom = cullZoom;
+            gs.m_targetCameraZoom = cullZoom;
+            gs.m_lastCameraZoom = cullZoom;
+            obj->setScale(cullZoom);
+            obj->setPosition(ccp(-cullPos.x * cullZoom, -cullPos.y * cullZoom));
+
             layer->updateVisibility(0.f);
+
             gs.m_cameraPosition = oldPos;
             gs.m_cameraZoom = oldZoom;
+            gs.m_targetCameraZoom = oldTarget;
+            gs.m_lastCameraZoom = oldLast;
+            obj->setScale(oldOScale);
+            obj->setPosition(oldOPos);
         }
 
         static void collectGrounds(GJBaseGameLayer* layer, std::vector<GJGroundLayer*>& out);
@@ -126,7 +146,29 @@ namespace eclipse::hacks::Level {
                 }
             }
 
+            // the ground follows our camera vertically only: horizontally it must stay where the real camera
+            // left it (like the background), otherwise its pattern races past while panning
+            struct GSaved {
+                cocos2d::CCNode* node;
+                float x;
+                float sx;
+            };
+            std::vector<GSaved> gsaved;
+            std::function<void(cocos2d::CCNode*, int)> gsnap = [&](cocos2d::CCNode* n, int depth) {
+                gsaved.push_back({n, n->getPositionX(), n->getScaleX()});
+                if (depth >= 3) return;
+                if (auto kids = n->getChildren()) {
+                    for (auto k : geode::cocos::CCArrayExt<cocos2d::CCNode*>(kids)) if (k) gsnap(k, depth + 1);
+                }
+            };
+            for (auto g : grounds) gsnap(g, 0);
+
             layer->updateCameraBGArt(s_pos, s_zoom);
+
+            for (auto& item : gsaved) {
+                item.node->setPositionX(item.x);
+                item.node->setScaleX(item.sx);
+            }
 
             for (auto& item : saved) {
                 item.node->setPosition(item.pos);
