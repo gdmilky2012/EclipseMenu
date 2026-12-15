@@ -9,6 +9,7 @@
 #include <Geode/modify/CCTouchDispatcher.hpp>
 #include <algorithm>
 #include <cmath>
+#include <vector>
 
 // Freecam (like Echo): three buttons on the left of the level.
 //   - the move pad: put a finger on it and drag - the level follows your finger like a scroll
@@ -32,11 +33,11 @@ namespace eclipse::hacks::Level {
 
         // on-screen buttons (win-size units); the overlay node is always looked up in the running scene,
         // never kept as a raw pointer (the scene is destroyed when the level is left)
-        static constexpr float PAD_SIZE = 48.f;
-        static constexpr float BTN_SIZE = 24.f;
-        static cocos2d::CCPoint padCenter() { return ccp(35.f, 160.f); }
-        static cocos2d::CCPoint minusCenter() { return ccp(21.f, 113.f); }
-        static cocos2d::CCPoint plusCenter() { return ccp(49.f, 113.f); }
+        static constexpr float PAD_SIZE = 57.5f;
+        static constexpr float BTN_SIZE = 27.8f;
+        static cocos2d::CCPoint padCenter() { return ccp(42.1f, 160.2f); }
+        static cocos2d::CCPoint minusCenter() { return ccp(25.9f, 113.3f); }
+        static cocos2d::CCPoint plusCenter() { return ccp(58.0f, 113.3f); }
 
         // touches we own
         static int s_padId = -1;
@@ -70,9 +71,93 @@ namespace eclipse::hacks::Level {
             if (!layer || !layer->m_objectLayer) return;
             layer->m_gameState.m_cameraPosition = s_pos;
             layer->m_gameState.m_cameraZoom = s_zoom;
+            layer->m_gameState.m_targetCameraZoom = s_zoom;
+            layer->m_gameState.m_lastCameraZoom = s_zoom;
             layer->m_objectLayer->setScale(s_zoom);
             layer->m_objectLayer->setPosition(ccp(-s_pos.x * s_zoom, -s_pos.y * s_zoom));
+
+            // The ground must follow our camera (position and zoom), but the background must keep following
+            // the real camera of the player, so remember where everything else was before the call.
+            struct Saved {
+                cocos2d::CCNode* node;
+                cocos2d::CCPoint pos;
+                float sx;
+                float sy;
+            };
+            std::vector<Saved> saved;
+            std::vector<GJGroundLayer*> grounds;
+            collectGrounds(layer, grounds);
+            if (auto children = layer->getChildren()) {
+                for (auto child : geode::cocos::CCArrayExt<cocos2d::CCNode*>(children)) {
+                    if (!child || child == layer->m_objectLayer || child == layer->m_uiLayer) continue;
+                    if (geode::cast::typeinfo_cast<GJGroundLayer*>(child)) continue;
+                    saved.push_back({child, child->getPosition(), child->getScaleX(), child->getScaleY()});
+                }
+            }
+
             layer->updateCameraBGArt(s_pos, s_zoom);
+
+            for (auto& item : saved) {
+                item.node->setPosition(item.pos);
+                item.node->setScaleX(item.sx);
+                item.node->setScaleY(item.sy);
+            }
+            for (auto g : grounds) tintGround(g);
+        }
+
+        // Ground layers (found among the children, up to two levels deep; never the object layer)
+        static void collectGrounds(GJBaseGameLayer* layer, std::vector<GJGroundLayer*>& out) {
+            auto children = layer->getChildren();
+            if (!children) return;
+            for (auto child : geode::cocos::CCArrayExt<cocos2d::CCNode*>(children)) {
+                if (!child || child == layer->m_objectLayer || child == layer->m_uiLayer) continue;
+                if (auto g = geode::cast::typeinfo_cast<GJGroundLayer*>(child)) {
+                    out.push_back(g);
+                    continue;
+                }
+                auto inner = child->getChildren();
+                if (!inner || inner->count() > 64) continue;
+                for (auto sub : geode::cocos::CCArrayExt<cocos2d::CCNode*>(inner)) {
+                    if (auto g = geode::cast::typeinfo_cast<GJGroundLayer*>(sub)) out.push_back(g);
+                }
+            }
+        }
+
+        // ground tiles that the game added for the wider view are left white: give them the level's tint
+        static void tintGround(GJGroundLayer* g) {
+            for (auto sprite : {g->m_ground1Sprite, g->m_ground2Sprite}) {
+                if (!sprite) continue;
+                auto kids = sprite->getChildren();
+                if (!kids || kids->count() == 0) continue;
+
+                bool haveTint = false;
+                cocos2d::ccColor3B tint = {255, 255, 255};
+                for (auto kid : geode::cocos::CCArrayExt<cocos2d::CCNode*>(kids)) {
+                    auto spr = geode::cast::typeinfo_cast<cocos2d::CCSprite*>(kid);
+                    if (!spr) continue;
+                    auto c = spr->getColor();
+                    if (c.r != 255 || c.g != 255 || c.b != 255) {
+                        tint = c;
+                        haveTint = true;
+                        break;
+                    }
+                }
+                if (!haveTint) {
+                    auto c = sprite->getColor();
+                    if (c.r != 255 || c.g != 255 || c.b != 255) {
+                        tint = c;
+                        haveTint = true;
+                    }
+                }
+                if (!haveTint) continue;
+
+                for (auto kid : geode::cocos::CCArrayExt<cocos2d::CCNode*>(kids)) {
+                    auto spr = geode::cast::typeinfo_cast<cocos2d::CCSprite*>(kid);
+                    if (!spr) continue;
+                    auto c = spr->getColor();
+                    if (c.r == 255 && c.g == 255 && c.b == 255) spr->setColor(tint);
+                }
+            }
         }
 
         static void zoomBy(float factor) {
@@ -110,7 +195,7 @@ namespace eclipse::hacks::Level {
                 cocos2d::CCPoint v[4] = {
                     ccp(c.x - h, c.y - h), ccp(c.x + h, c.y - h), ccp(c.x + h, c.y + h), ccp(c.x - h, c.y + h)
                 };
-                draw->drawPolygon(v, 4, fill, 1.3f, white);
+                draw->drawPolygon(v, 4, fill, 1.0f, white);
             };
             auto solid = [draw, white](cocos2d::CCPoint c, float w, float h) {
                 cocos2d::CCPoint v[4] = {
@@ -124,26 +209,29 @@ namespace eclipse::hacks::Level {
                 draw->drawPolygon(v, 3, white, 0.f, white);
             };
 
-            // move pad: dark blue square, white outline, four-way arrow
-            auto pc = padCenter();
-            box(pc, PAD_SIZE, cocos2d::ccc4f(0.05f, 0.12f, 0.6f, 0.85f));
-            solid(pc, 22.f, 3.4f);
-            solid(pc, 3.4f, 22.f);
-            const float t = 6.f;   // arrow head half width
-            const float r = 15.f;  // arrow tip distance
-            tri(ccp(pc.x + r, pc.y), ccp(pc.x + r - 8.f, pc.y + t), ccp(pc.x + r - 8.f, pc.y - t));
-            tri(ccp(pc.x - r, pc.y), ccp(pc.x - r + 8.f, pc.y + t), ccp(pc.x - r + 8.f, pc.y - t));
-            tri(ccp(pc.x, pc.y + r), ccp(pc.x - t, pc.y + r - 8.f), ccp(pc.x + t, pc.y + r - 8.f));
-            tri(ccp(pc.x, pc.y - r), ccp(pc.x - t, pc.y - r + 8.f), ccp(pc.x + t, pc.y - r + 8.f));
+            auto fill = cocos2d::ccc4f(0.f, 0.f, 0.f, 0.55f);
 
-            // zoom buttons: outlined squares with a - and +
+            // move pad: translucent dark square, thin white outline, thin four-way arrow
+            auto pc = padCenter();
+            box(pc, PAD_SIZE, fill);
+            const float r = 17.5f;   // arrow tip distance
+            const float len = 9.f;   // arrow head length
+            const float hw = 4.4f;   // arrow head half width
+            solid(pc, 2.f * r - len, 1.5f);
+            solid(pc, 1.5f, 2.f * r - len);
+            tri(ccp(pc.x + r, pc.y), ccp(pc.x + r - len, pc.y + hw), ccp(pc.x + r - len, pc.y - hw));
+            tri(ccp(pc.x - r, pc.y), ccp(pc.x - r + len, pc.y + hw), ccp(pc.x - r + len, pc.y - hw));
+            tri(ccp(pc.x, pc.y + r), ccp(pc.x - hw, pc.y + r - len), ccp(pc.x + hw, pc.y + r - len));
+            tri(ccp(pc.x, pc.y - r), ccp(pc.x - hw, pc.y - r + len), ccp(pc.x + hw, pc.y - r + len));
+
+            // zoom buttons: same look, thin - and +
             auto mc = minusCenter();
             auto plc = plusCenter();
-            box(mc, BTN_SIZE, cocos2d::ccc4f(0.05f, 0.12f, 0.6f, 0.15f));
-            box(plc, BTN_SIZE, cocos2d::ccc4f(0.05f, 0.12f, 0.6f, 0.15f));
-            solid(mc, 14.f, 2.6f);
-            solid(plc, 14.f, 2.6f);
-            solid(plc, 2.6f, 14.f);
+            box(mc, BTN_SIZE, fill);
+            box(plc, BTN_SIZE, fill);
+            solid(mc, 16.4f, 1.4f);
+            solid(plc, 17.3f, 1.4f);
+            solid(plc, 1.4f, 17.3f);
 
             scene->addChild(root, 5000);
             return root;
@@ -240,6 +328,8 @@ namespace eclipse::hacks::Level {
 
             ensureInit(this);
             applyCamera(this);
+            // objects far from the player are normally culled: do the game's visibility pass for our view
+            this->updateVisibility(0.f);
         }
     };
 
