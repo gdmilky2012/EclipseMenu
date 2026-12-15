@@ -8,6 +8,7 @@
 #include <Geode/modify/PlayLayer.hpp>
 #include <Geode/modify/CCTouchDispatcher.hpp>
 #include <algorithm>
+#include <functional>
 #include <cmath>
 #include <vector>
 
@@ -86,15 +87,26 @@ namespace eclipse::hacks::Level {
                 cocos2d::CCPoint pos;
                 float sx;
                 float sy;
+                float rot;
+                bool vis;
             };
             std::vector<Saved> saved;
             std::vector<GJGroundLayer*> grounds;
             collectGrounds(layer, grounds);
+            // the background art is made of nested tiles: remember every node below the non-ground,
+            // non-object children (recursively) so the whole background keeps the real camera
+            std::function<void(cocos2d::CCNode*, int)> snap = [&](cocos2d::CCNode* n, int depth) {
+                saved.push_back({n, n->getPosition(), n->getScaleX(), n->getScaleY(), n->getRotation(), n->isVisible()});
+                if (depth >= 4) return;
+                if (auto kids = n->getChildren()) {
+                    for (auto k : geode::cocos::CCArrayExt<cocos2d::CCNode*>(kids)) if (k) snap(k, depth + 1);
+                }
+            };
             if (auto children = layer->getChildren()) {
                 for (auto child : geode::cocos::CCArrayExt<cocos2d::CCNode*>(children)) {
                     if (!child || child == layer->m_objectLayer || child == layer->m_uiLayer) continue;
                     if (geode::cast::typeinfo_cast<GJGroundLayer*>(child)) continue;
-                    saved.push_back({child, child->getPosition(), child->getScaleX(), child->getScaleY()});
+                    snap(child, 0);
                 }
             }
 
@@ -104,6 +116,8 @@ namespace eclipse::hacks::Level {
                 item.node->setPosition(item.pos);
                 item.node->setScaleX(item.sx);
                 item.node->setScaleY(item.sy);
+                item.node->setRotation(item.rot);
+                item.node->setVisible(item.vis);
             }
             for (auto g : grounds) tintGround(g);
         }
@@ -333,6 +347,28 @@ namespace eclipse::hacks::Level {
             applyCamera(this);
             // objects far from the player are normally culled: do the game's visibility pass for our view
             this->updateVisibility(0.f);
+        }
+    };
+
+    class $modify(FreecamVisHook, GJBaseGameLayer) {
+        void updateVisibility(float dt) {
+            auto pl = PlayLayer::get();
+            if (!pl || static_cast<GJBaseGameLayer*>(pl) != static_cast<GJBaseGameLayer*>(this) || !freecamOn(pl) || !s_init) {
+                return GJBaseGameLayer::updateVisibility(dt);
+            }
+            // cull for OUR view: our position, and a wider view so nothing near the edges is missed
+            auto& gs = this->m_gameState;
+            auto oldPos = gs.m_cameraPosition;
+            float oldZoom = gs.m_cameraZoom;
+            float cullZoom = std::min(s_zoom, 1.f) * 0.6f;
+            auto win = cocos2d::CCDirector::get()->getWinSize();
+            // keep the centre of our view in the centre of the (wider) culling view
+            gs.m_cameraPosition = ccp(s_pos.x + win.width / (2.f * s_zoom) - win.width / (2.f * cullZoom),
+                                      s_pos.y + win.height / (2.f * s_zoom) - win.height / (2.f * cullZoom));
+            gs.m_cameraZoom = cullZoom;
+            GJBaseGameLayer::updateVisibility(dt);
+            gs.m_cameraPosition = oldPos;
+            gs.m_cameraZoom = oldZoom;
         }
     };
 
