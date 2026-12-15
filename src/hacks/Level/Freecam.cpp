@@ -67,6 +67,21 @@ namespace eclipse::hacks::Level {
             if (s_zoom < MIN_ZOOM) s_zoom = 1.f;
         }
 
+        // visibility pass for OUR view (wider than the screen so nothing near the edges is missed)
+        static void cullVisibility(GJBaseGameLayer* layer) {
+            auto& gs = layer->m_gameState;
+            auto oldPos = gs.m_cameraPosition;
+            float oldZoom = gs.m_cameraZoom;
+            float cullZoom = std::min(s_zoom, 1.f) * 0.6f;
+            auto win = cocos2d::CCDirector::get()->getWinSize();
+            gs.m_cameraPosition = ccp(s_pos.x + win.width / (2.f * s_zoom) - win.width / (2.f * cullZoom),
+                                      s_pos.y + win.height / (2.f * s_zoom) - win.height / (2.f * cullZoom));
+            gs.m_cameraZoom = cullZoom;
+            layer->updateVisibility(0.f);
+            gs.m_cameraPosition = oldPos;
+            gs.m_cameraZoom = oldZoom;
+        }
+
         static void collectGrounds(GJBaseGameLayer* layer, std::vector<GJGroundLayer*>& out);
         static void tintGround(GJGroundLayer* g);
 
@@ -299,7 +314,7 @@ namespace eclipse::hacks::Level {
             if (pl->m_isPaused && s_dirty) {
                 s_dirty = false;
                 applyCamera(pl);
-                pl->updateVisibility(0.f);
+                cullVisibility(pl);
             }
         }
     }
@@ -346,29 +361,7 @@ namespace eclipse::hacks::Level {
             ensureInit(this);
             applyCamera(this);
             // objects far from the player are normally culled: do the game's visibility pass for our view
-            this->updateVisibility(0.f);
-        }
-    };
-
-    class $modify(FreecamVisHook, GJBaseGameLayer) {
-        void updateVisibility(float dt) {
-            auto pl = PlayLayer::get();
-            if (!pl || static_cast<GJBaseGameLayer*>(pl) != static_cast<GJBaseGameLayer*>(this) || !freecamOn(pl) || !s_init) {
-                return GJBaseGameLayer::updateVisibility(dt);
-            }
-            // cull for OUR view: our position, and a wider view so nothing near the edges is missed
-            auto& gs = this->m_gameState;
-            auto oldPos = gs.m_cameraPosition;
-            float oldZoom = gs.m_cameraZoom;
-            float cullZoom = std::min(s_zoom, 1.f) * 0.6f;
-            auto win = cocos2d::CCDirector::get()->getWinSize();
-            // keep the centre of our view in the centre of the (wider) culling view
-            gs.m_cameraPosition = ccp(s_pos.x + win.width / (2.f * s_zoom) - win.width / (2.f * cullZoom),
-                                      s_pos.y + win.height / (2.f * s_zoom) - win.height / (2.f * cullZoom));
-            gs.m_cameraZoom = cullZoom;
-            GJBaseGameLayer::updateVisibility(dt);
-            gs.m_cameraPosition = oldPos;
-            gs.m_cameraZoom = oldZoom;
+            cullVisibility(this);
         }
     };
 
