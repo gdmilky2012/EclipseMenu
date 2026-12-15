@@ -111,6 +111,7 @@ namespace eclipse::hacks::Level {
             // the background art is made of nested tiles: remember every node below the non-ground,
             // non-object children (recursively) so the whole background keeps the real camera
             std::function<void(cocos2d::CCNode*, int)> snap = [&](cocos2d::CCNode* n, int depth) {
+                if (geode::cast::typeinfo_cast<GJGroundLayer*>(n)) return; // ground must follow our camera, at any depth
                 saved.push_back({n, n->getPosition(), n->getScaleX(), n->getScaleY(), n->getRotation(), n->isVisible()});
                 if (depth >= 4) return;
                 if (auto kids = n->getChildren()) {
@@ -311,7 +312,7 @@ namespace eclipse::hacks::Level {
             }
 
             // while the game runs the camera is applied in updateCamera, in step with the game
-            if (pl->m_isPaused && s_dirty) {
+            if (pl->m_isPaused) {
                 s_dirty = false;
                 applyCamera(pl);
                 cullVisibility(pl);
