@@ -66,6 +66,9 @@ namespace eclipse::hacks::Level {
             if (s_zoom < MIN_ZOOM) s_zoom = 1.f;
         }
 
+        static void collectGrounds(GJBaseGameLayer* layer, std::vector<GJGroundLayer*>& out);
+        static void tintGround(GJGroundLayer* g);
+
         // put our camera into the game (objects, ground and background art, culling)
         static void applyCamera(GJBaseGameLayer* layer) {
             if (!layer || !layer->m_objectLayer) return;
