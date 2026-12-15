@@ -28,6 +28,7 @@ namespace eclipse::hacks::Level {
         // the camera we force: position = bottom-left of the view in level coordinates
         static PlayLayer* s_layer = nullptr;
         static bool s_init = false;
+        static float s_lastPX = -1e9f; // player x last frame (Center Player)
         static cocos2d::CCPoint s_pos = {0.f, 0.f};
         static float s_zoom = 1.f;
         static bool s_dirty = false; // changed while the game is paused
@@ -62,6 +63,7 @@ namespace eclipse::hacks::Level {
         static void ensureInit(GJBaseGameLayer* layer) {
             if (s_init) return;
             s_init = true;
+            s_lastPX = -1e9f;
             s_pos = layer->m_gameState.m_cameraPosition;
             s_zoom = layer->m_gameState.m_cameraZoom;
             if (s_zoom < MIN_ZOOM) s_zoom = 1.f;
@@ -92,6 +94,10 @@ namespace eclipse::hacks::Level {
             obj->setScale(cullZoom);
             obj->setPosition(ccp(-cullPos.x * cullZoom, -cullPos.y * cullZoom));
 
+            // the game works out which sections of the level are on screen (left/right/top/bottom section
+            // index) in preUpdateVisibility, from the camera: without this the section range stays the
+            // player's old one and objects far from the player are never shown
+            layer->preUpdateVisibility(0.f);
             layer->updateVisibility(0.f);
 
             gs.m_cameraPosition = oldPos;
@@ -108,6 +114,15 @@ namespace eclipse::hacks::Level {
         // put our camera into the game (objects, ground and background art, culling)
         static void applyCamera(GJBaseGameLayer* layer) {
             if (!layer || !layer->m_objectLayer) return;
+
+            // Center Player: the camera follows the player's x (never y), keeping the offset the user dragged to
+            if (config::get<"level.freecam.center-player", bool>(false) && layer->m_player1) {
+                float px = layer->m_player1->getPositionX();
+                if (s_lastPX > -1e8f) s_pos.x += px - s_lastPX;
+                s_lastPX = px;
+            } else {
+                s_lastPX = -1e9f;
+            }
             layer->m_gameState.m_cameraPosition = s_pos;
             layer->m_gameState.m_cameraZoom = s_zoom;
             layer->m_gameState.m_targetCameraZoom = s_zoom;
@@ -370,8 +385,15 @@ namespace eclipse::hacks::Level {
                 "Detaches the camera from the player and shows move and zoom buttons on the left of the level: put a finger on the pad and drag to scroll the level, - and + to zoom. The rest of the screen still plays the level. Also works while paused."
             );
 
+            i18n::addExtra("level.freecam.center-player", "Freecam: Center Player");
+            i18n::addExtra(
+                "level.freecam.center-player.desc",
+                "While freecam is active, the camera keeps following the player's x position (not y). You can still drag the view to choose the offset."
+            );
+
             auto tab = gui::MenuTab::find("tab.level");
             tab->addToggle("level.freecam")->handleKeybinds()->setDescription();
+            tab->addToggle("level.freecam.center-player")->handleKeybinds()->setDescription();
         }
 
         void update() override {
