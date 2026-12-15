@@ -70,23 +70,25 @@ namespace eclipse::hacks::Level {
         }
 
         // visibility pass for OUR view (wider than the screen so nothing near the edges is missed)
+        // A view wider than the screen (never smaller), with the same centre as our view. The game's culling
+        // (its own per-frame pass too) reads the camera from the game state, so the state keeps THIS view.
+        static void cullView(cocos2d::CCPoint& pos, float& zoom) {
+            auto win = cocos2d::CCDirector::get()->getWinSize();
+            zoom = std::min(s_zoom, 1.f) * 0.5f;
+            pos = ccp(s_pos.x + win.width / (2.f * s_zoom) - win.width / (2.f * zoom),
+                      s_pos.y + win.height / (2.f * s_zoom) - win.height / (2.f * zoom));
+        }
+
         static void cullVisibility(GJBaseGameLayer* layer) {
             if (!layer || !layer->m_objectLayer) return;
             auto& gs = layer->m_gameState;
             auto obj = layer->m_objectLayer;
-            auto oldPos = gs.m_cameraPosition;
-            float oldZoom = gs.m_cameraZoom;
-            float oldTarget = gs.m_targetCameraZoom;
-            float oldLast = gs.m_lastCameraZoom;
             auto oldOPos = obj->getPosition();
             float oldOScale = obj->getScale();
 
-            // the culling reads the camera from the game state AND from the object layer, so give it a
-            // consistent, wider view (never smaller than the screen) centred on our view
-            float cullZoom = std::min(s_zoom, 1.f) * 0.5f;
-            auto win = cocos2d::CCDirector::get()->getWinSize();
-            auto cullPos = ccp(s_pos.x + win.width / (2.f * s_zoom) - win.width / (2.f * cullZoom),
-                               s_pos.y + win.height / (2.f * s_zoom) - win.height / (2.f * cullZoom));
+            cocos2d::CCPoint cullPos;
+            float cullZoom;
+            cullView(cullPos, cullZoom);
             gs.m_cameraPosition = cullPos;
             gs.m_cameraZoom = cullZoom;
             gs.m_targetCameraZoom = cullZoom;
@@ -94,16 +96,10 @@ namespace eclipse::hacks::Level {
             obj->setScale(cullZoom);
             obj->setPosition(ccp(-cullPos.x * cullZoom, -cullPos.y * cullZoom));
 
-            // the game works out which sections of the level are on screen (left/right/top/bottom section
-            // index) in preUpdateVisibility, from the camera: without this the section range stays the
-            // player's old one and objects far from the player are never shown
+            // the game works out which sections of the level are on screen in preUpdateVisibility
             layer->preUpdateVisibility(0.f);
             layer->updateVisibility(0.f);
 
-            gs.m_cameraPosition = oldPos;
-            gs.m_cameraZoom = oldZoom;
-            gs.m_targetCameraZoom = oldTarget;
-            gs.m_lastCameraZoom = oldLast;
             obj->setScale(oldOScale);
             obj->setPosition(oldOPos);
         }
@@ -123,12 +119,26 @@ namespace eclipse::hacks::Level {
             } else {
                 s_lastPX = -1e9f;
             }
-            layer->m_gameState.m_cameraPosition = s_pos;
-            layer->m_gameState.m_cameraZoom = s_zoom;
-            layer->m_gameState.m_targetCameraZoom = s_zoom;
-            layer->m_gameState.m_lastCameraZoom = s_zoom;
+            {
+                cocos2d::CCPoint cp;
+                float cz;
+                cullView(cp, cz);
+                layer->m_gameState.m_cameraPosition = cp;
+                layer->m_gameState.m_cameraZoom = cz;
+                layer->m_gameState.m_targetCameraZoom = cz;
+                layer->m_gameState.m_lastCameraZoom = cz;
+            }
             layer->m_objectLayer->setScale(s_zoom);
             layer->m_objectLayer->setPosition(ccp(-s_pos.x * s_zoom, -s_pos.y * s_zoom));
+
+            // debug/hitbox drawing lives in the parent of the debug draw node: keep it on our view too
+            if (layer->m_debugDrawNode) {
+                auto dp = layer->m_debugDrawNode->getParent();
+                if (dp && dp != layer->m_objectLayer) {
+                    dp->setScale(s_zoom);
+                    dp->setPosition(ccp(-s_pos.x * s_zoom, -s_pos.y * s_zoom));
+                }
+            }
 
             // The ground must follow our camera (position and zoom), but the background must keep following
             // the real camera of the player, so remember where everything else was before the call.
@@ -392,8 +402,10 @@ namespace eclipse::hacks::Level {
             );
 
             auto tab = gui::MenuTab::find("tab.level");
-            tab->addToggle("level.freecam")->handleKeybinds()->setDescription();
-            tab->addToggle("level.freecam.center-player")->handleKeybinds()->setDescription();
+            tab->addToggle("level.freecam")->handleKeybinds()->setDescription()
+               ->addOptions([](auto options) {
+                   options->addToggle("level.freecam.center-player")->setDescription();
+               });
         }
 
         void update() override {
