@@ -5,6 +5,7 @@
 #include <modules/i18n/translations.hpp>
 #include <Geode/Geode.hpp>
 #include <Geode/modify/GJBaseGameLayer.hpp>
+#include <Geode/modify/PlayLayer.hpp>
 #include <Geode/modify/CCTouchDispatcher.hpp>
 #include <algorithm>
 #include <cmath>
@@ -29,8 +30,8 @@ namespace eclipse::hacks::Level {
         static float s_zoom = 1.f;
         static bool s_dirty = false; // changed while the game is paused
 
-        // on-screen buttons (win-size units)
-        static cocos2d::CCNode* s_overlay = nullptr;
+        // on-screen buttons (win-size units); the overlay node is always looked up in the running scene,
+        // never kept as a raw pointer (the scene is destroyed when the level is left)
         static constexpr float PAD_SIZE = 48.f;
         static constexpr float BTN_SIZE = 24.f;
         static cocos2d::CCPoint padCenter() { return ccp(35.f, 160.f); }
@@ -85,12 +86,17 @@ namespace eclipse::hacks::Level {
             s_dirty = true;
         }
 
-        static void makeOverlay() {
+        static cocos2d::CCNode* findOverlay() {
             auto scene = cocos2d::CCDirector::get()->getRunningScene();
-            if (!scene) return;
+            if (!scene) return nullptr;
+            return scene->getChildByID("freecam-controls"_spr);
+        }
+
+        static cocos2d::CCNode* makeOverlay() {
+            auto scene = cocos2d::CCDirector::get()->getRunningScene();
+            if (!scene) return nullptr;
             // the buttons live in the scene (above the pause menu), so they also work while paused
-            if (s_overlay && s_overlay->getParent() != scene) s_overlay = nullptr;
-            if (s_overlay) return;
+            if (auto existing = scene->getChildByID("freecam-controls"_spr)) return existing;
 
             auto root = cocos2d::CCNode::create();
             root->setID("freecam-controls"_spr);
@@ -140,7 +146,7 @@ namespace eclipse::hacks::Level {
             solid(plc, 2.6f, 14.f);
 
             scene->addChild(root, 5000);
-            s_overlay = root;
+            return root;
         }
 
         static void resetTouches() {
@@ -150,7 +156,6 @@ namespace eclipse::hacks::Level {
         static void resetAll() {
             s_init = false;
             s_dirty = false;
-            s_overlay = nullptr;
             resetTouches();
         }
 
@@ -167,13 +172,13 @@ namespace eclipse::hacks::Level {
             if (!fc) {
                 s_init = false;
                 resetTouches();
-                if (s_overlay) s_overlay->setVisible(false);
+                if (auto overlay = findOverlay()) overlay->setVisible(false);
                 return;
             }
 
             bool show = !menuOpen();
-            if (show) makeOverlay();
-            if (s_overlay) s_overlay->setVisible(show);
+            cocos2d::CCNode* overlay = show ? makeOverlay() : findOverlay();
+            if (overlay) overlay->setVisible(show);
             if (!show) resetTouches();
 
             ensureInit(pl);
@@ -215,6 +220,16 @@ namespace eclipse::hacks::Level {
 
     REGISTER_HACK(Freecam)
 
+    class $modify(FreecamPLHook, PlayLayer) {
+        void setupHasCompleted() {
+            PlayLayer::setupHasCompleted();
+            // a new level always starts from the game's own camera
+            s_init = false;
+            s_dirty = false;
+            resetTouches();
+        }
+    };
+
     class $modify(FreecamBGLHook, GJBaseGameLayer) {
         void updateCamera(float dt) {
             GJBaseGameLayer::updateCamera(dt);
@@ -231,7 +246,8 @@ namespace eclipse::hacks::Level {
     class $modify(FreecamTouchHook, cocos2d::CCTouchDispatcher) {
         void touches(cocos2d::CCSet* touches, cocos2d::CCEvent* event, unsigned int touchType) {
             auto pl = PlayLayer::get();
-            bool buttons = pl && pl == s_layer && freecamOn(pl) && !menuOpen() && s_overlay && s_overlay->isVisible();
+            auto overlay = pl ? findOverlay() : nullptr;
+            bool buttons = pl && pl == s_layer && freecamOn(pl) && !menuOpen() && overlay && overlay->isVisible();
             if (!buttons) {
                 resetTouches();
                 return CCTouchDispatcher::touches(touches, event, touchType);
