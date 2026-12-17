@@ -4,6 +4,8 @@
 #include <modules/hack/hack.hpp>
 
 #include <Geode/modify/FMODAudioEngine.hpp>
+#include <Geode/binding/PlayLayer.hpp>
+#include <Geode/binding/GJGameLevel.hpp>
 
 
 namespace eclipse::hacks::Level {
@@ -30,10 +32,27 @@ namespace eclipse::hacks::Level {
         [[nodiscard]] const char* getId() const override { return "Legacy Pulse"; }
     };
 
+    // main levels (Stereo Madness .. Deadlocked): the game may not keep metering switched on there,
+    // so the legacy pulse must not depend on that flag
+    static bool inMainLevel() {
+        auto pl = PlayLayer::get();
+        return pl && pl->m_level && pl->m_level->m_levelType == GJLevelType::Local;
+    }
+
     void updarePulseOldLogic(FMODAudioEngine* self) {
         self->m_system->update();
 
-        if (self->m_metering != false) {
+        bool main = inMainLevel();
+        if (main && !self->m_metering) {
+            // first frame of a main level: same starting values as enableMetering()
+            if (self->m_pulseCounter == 0 && self->m_pulse2 == 0.f) {
+                self->m_pulse1 = 0.1f;
+                self->m_pulse2 = 0.1f;
+                self->m_pulse3 = 0.f;
+            }
+        }
+
+        if ((self->m_metering != false || main) && self->m_mainDSP) {
             FMOD_DSP_METERING_INFO meteringInfo = {};
             self->m_mainDSP->getMeteringInfo(0x0, &meteringInfo);
 
