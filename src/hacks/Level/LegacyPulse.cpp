@@ -6,6 +6,7 @@
 #include <Geode/modify/FMODAudioEngine.hpp>
 #include <Geode/binding/PlayLayer.hpp>
 #include <Geode/binding/GJGameLevel.hpp>
+#include <Geode/modify/LevelTools.hpp>
 
 
 namespace eclipse::hacks::Level {
@@ -36,7 +37,10 @@ namespace eclipse::hacks::Level {
     // so the legacy pulse must not depend on that flag
     static bool inMainLevel() {
         auto pl = PlayLayer::get();
-        return pl && pl->m_level && pl->m_level->m_levelType == GJLevelType::Main;
+        if (!pl || !pl->m_level) return false;
+        // main levels, or any level using one of the built-in tracks (Stereo Madness .. Deadlocked):
+        // those use the track id, not a Newgrounds/library song id
+        return pl->m_level->m_levelType == GJLevelType::Main || pl->m_level->m_songID == 0;
     }
 
     void updarePulseOldLogic(FMODAudioEngine* self) {
@@ -120,6 +124,16 @@ namespace eclipse::hacks::Level {
                 updarePulseOldLogic(this);
                 accumulatedTime = 0.0f;
             }
+        }
+    };
+
+    // The built-in tracks come with a baked "audio string" (pre-made beat pulses) that the game uses instead
+    // of measuring the music. Handing back an empty string makes those songs behave like any other song, so
+    // the (legacy) pulse measured from the audio is used. Takes effect when a level is started.
+    class $modify(LegacyPulseToolsHook, LevelTools) {
+        static gd::string getAudioString(int id) {
+            if (config::get<"level.legacypulse", bool>()) return gd::string("");
+            return LevelTools::getAudioString(id);
         }
     };
 }
