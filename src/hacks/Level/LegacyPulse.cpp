@@ -131,8 +131,8 @@ namespace eclipse::hacks::Level {
     // of measuring the music. Handing back an empty string makes those songs behave like any other song, so
     // the (legacy) pulse measured from the audio is used. Takes effect when a level is started.
     class $modify(LegacyPulseToolsHook, LevelTools) {
-        static gd::string getAudioString(int id) {
-            if (config::get<"level.legacypulse", bool>()) return gd::string("");
+        static std::string getAudioString(int id) {
+            if (config::get<"level.legacypulse", bool>()) return std::string();
             return LevelTools::getAudioString(id);
         }
     };
