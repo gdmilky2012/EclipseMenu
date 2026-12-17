@@ -36,7 +36,7 @@ namespace eclipse::hacks::Level {
     // so the legacy pulse must not depend on that flag
     static bool inMainLevel() {
         auto pl = PlayLayer::get();
-        return pl && pl->m_level && pl->m_level->m_levelType == GJLevelType::Local;
+        return pl && pl->m_level && pl->m_level->m_levelType == GJLevelType::Main;
     }
 
     void updarePulseOldLogic(FMODAudioEngine* self) {
