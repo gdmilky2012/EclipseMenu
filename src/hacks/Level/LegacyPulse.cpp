@@ -7,6 +7,7 @@
 #include <Geode/binding/PlayLayer.hpp>
 #include <Geode/binding/GJGameLevel.hpp>
 #include <Geode/modify/LevelTools.hpp>
+#include <Geode/loader/Log.hpp>
 
 
 namespace eclipse::hacks::Level {
@@ -58,9 +59,14 @@ namespace eclipse::hacks::Level {
             self->m_pulseCounter = 0;
         }
 
+        int dbgChannels = -1;
+        float dbgPeak0 = 0.f, dbgPeak1 = 0.f;
         if (self->m_metering != false && self->m_mainDSP) {
             FMOD_DSP_METERING_INFO meteringInfo = {};
             self->m_mainDSP->getMeteringInfo(0x0, &meteringInfo);
+            dbgChannels = meteringInfo.numchannels;
+            dbgPeak0 = meteringInfo.peaklevel[0];
+            dbgPeak1 = meteringInfo.peaklevel[1];
 
             if (meteringInfo.numchannels == 2) {
                 float baseVolume = self->m_musicVolume;
@@ -98,6 +104,18 @@ namespace eclipse::hacks::Level {
                 (*pulseCounter)++;
                 *previousPulseLevel = self->m_pulse1;
             }
+        }
+
+        // TEMPORARY diagnostics (about once a second while a level is open)
+        static int dbgCounter = 0;
+        if (auto pl = PlayLayer::get(); pl && pl->m_level && ++dbgCounter >= 60) {
+            dbgCounter = 0;
+            geode::log::info(
+                "[LegacyPulse debug] main={} levelType={} songID={} metering={} dsp={} channels={} peak={:.3f}/{:.3f} musicVol={:.2f} pulse1={:.3f} pulse2={:.3f} pulse3={:.3f} counter={}",
+                main, static_cast<int>(pl->m_level->m_levelType), static_cast<int>(pl->m_level->m_songID),
+                self->m_metering, self->m_mainDSP != nullptr, dbgChannels, dbgPeak0, dbgPeak1,
+                self->m_musicVolume, self->m_pulse1, self->m_pulse2, self->m_pulse3, self->m_pulseCounter
+            );
         }
     }
 
