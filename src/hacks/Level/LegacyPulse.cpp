@@ -6,7 +6,7 @@
 #include <Geode/modify/FMODAudioEngine.hpp>
 #include <Geode/binding/PlayLayer.hpp>
 #include <Geode/binding/GJGameLevel.hpp>
-#include <Geode/modify/LevelTools.hpp>
+#include <Geode/modify/AudioEffectsLayer.hpp>
 #include <Geode/loader/Log.hpp>
 
 
@@ -147,13 +147,36 @@ namespace eclipse::hacks::Level {
         }
     };
 
-    // The built-in tracks come with a baked "audio string" (pre-made beat pulses) that the game uses instead
-    // of measuring the music. Handing back an empty string makes those songs behave like any other song, so
-    // the (legacy) pulse measured from the audio is used. Takes effect when a level is started.
-    class $modify(LegacyPulseToolsHook, LevelTools) {
-        static std::string getAudioString(int id) {
-            if (config::get<"level.legacypulse", bool>()) return std::string();
-            return LevelTools::getAudioString(id);
+    // The built-in tracks (Stereo Madness - Deadlocked) do not use the measured pulse: the game spawns an
+    // AudioEffectsLayer from baked beat data and reads its audio scale instead. While Legacy Pulse is on we
+    // keep that layer alive but drive its scale from the legacy pulse value measured from the audio.
+    class $modify(LegacyPulseAudioLayerHook, AudioEffectsLayer) {
+        ADD_HOOKS_DELEGATE("level.legacypulse");
+
+        void driveFromLegacy() {
+            auto engine = FMODAudioEngine::sharedEngine();
+            if (!engine) return;
+            this->stopActionByTag(0);
+            m_goingDown = false;
+            float v = engine->m_pulse1;
+            if (v < 0.f) v = 0.f;
+            if (v > 1.1f) v = 1.1f;
+            m_audioScale = v;
+        }
+
+        void audioStep(float dt) {
+            AudioEffectsLayer::audioStep(dt);
+            this->driveFromLegacy();
+            static int dbg = 0;
+            if (++dbg >= 60) {
+                dbg = 0;
+                geode::log::info("[LegacyPulse debug] audioStep hook scale={:.3f}", m_audioScale);
+            }
+        }
+
+        void updateTweenAction(float value, char const* key) {
+            AudioEffectsLayer::updateTweenAction(value, key);
+            this->driveFromLegacy();
         }
     };
 }
