@@ -48,15 +48,17 @@ namespace eclipse::hacks::Level {
 
         bool main = inMainLevel();
         if (main && !self->m_metering) {
-            // first frame of a main level: same starting values as enableMetering()
-            if (self->m_pulseCounter == 0 && self->m_pulse2 == 0.f) {
-                self->m_pulse1 = 0.1f;
-                self->m_pulse2 = 0.1f;
-                self->m_pulse3 = 0.f;
-            }
+            // With the baked pulse data of the built-in tracks removed, the game no longer switches
+            // metering on for them. Do what enableMetering() does (it only sets this flag) so the
+            // pulse is measured from the music like for every other song.
+            self->m_metering = true;
+            self->m_pulse1 = 0.1f;
+            self->m_pulse2 = 0.1f;
+            self->m_pulse3 = 0.f;
+            self->m_pulseCounter = 0;
         }
 
-        if ((self->m_metering != false || main) && self->m_mainDSP) {
+        if (self->m_metering != false && self->m_mainDSP) {
             FMOD_DSP_METERING_INFO meteringInfo = {};
             self->m_mainDSP->getMeteringInfo(0x0, &meteringInfo);
 
