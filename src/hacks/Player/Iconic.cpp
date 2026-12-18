@@ -446,13 +446,21 @@ namespace iconic {
     }
 
     // ---------------------------------------------------------------- hooks helpers (Player 2)
+    // Iconic only touches the icons/colours while it is switched on (or the Icon Randomiser is), so
+    // another mod (Mega Hack Iconic) can be used instead without the two fighting over Player 2
+    static bool iconicActive() {
+        return config::get<bool>("player.iconic", false) || config::get<bool>("player.iconicrandomiser", false);
+    }
+
     static int p2Id(PlayerObject* self, IconType type, int id) {
+        if (!iconicActive()) return id;
         if (!self->m_isSecondPlayer) return id;
         auto it = s_p2Icon.find(type);
         return it != s_p2Icon.end() ? it->second : id;
     }
 
     static void p2After(PlayerObject* self, IconType type) {
+        if (!iconicActive()) return;
         if (!self->m_isSecondPlayer) return;
         auto it = s_p2Custom.find(type);
         if (it == s_p2Custom.end()) return;
@@ -801,7 +809,8 @@ namespace iconic {
             PlayerObject::update(dt);
             auto gm = GameManager::get();
             bool p2 = m_isSecondPlayer;
-            for (int which = 0; which < 2; which++) {
+            bool active = iconicActive();
+            for (int which = 0; which < 2 && active; which++) {
                 int mode = colorMode(p2, which);
                 if (mode == 0) continue;
                 cocos2d::ccColor3B color;
@@ -827,11 +836,11 @@ namespace iconic {
                 else this->setSecondColor(color);
             }
 
-            int trailCol = config::get<int>(fmt::format("iconic.pal.Trail Col.{}", p2 ? 2 : 1), -1);
+            int trailCol = active ? config::get<int>(fmt::format("iconic.pal.Trail Col.{}", p2 ? 2 : 1), -1) : -1;
             if (trailCol >= 0 && m_regularTrail) m_regularTrail->setColor(gm->colorForIdx(trailCol));
 
             if (m_dashFireSprite) {
-                int dashCol = config::get<int>(fmt::format("iconic.pal.Dash Effect.{}", p2 ? 2 : 1), -1);
+                int dashCol = active ? config::get<int>(fmt::format("iconic.pal.Dash Effect.{}", p2 ? 2 : 1), -1) : -1;
                 if (dashCol >= 0) m_dashFireSprite->setColor(gm->colorForIdx(dashCol));
                 if (config::get<bool>("player.switchdashfire", false)) {
                     int index = p2 ? gm->getPlayerColor() : gm->getPlayerColor2();
