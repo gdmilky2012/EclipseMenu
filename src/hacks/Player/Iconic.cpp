@@ -804,7 +804,10 @@ namespace iconic {
 
     REGISTER_HACK(IconicExtras)
 
+    // Only hooked while the Iconic toggle is on: when it is off, Iconic does not touch the player at all
     class $modify(IconicFxHook, PlayerObject) {
+        ADD_HOOKS_DELEGATE("player.iconic");
+
         void update(float dt) override {
             PlayerObject::update(dt);
             auto gm = GameManager::get();
@@ -842,16 +845,27 @@ namespace iconic {
             if (m_dashFireSprite) {
                 int dashCol = active ? config::get<int>(fmt::format("iconic.pal.Dash Effect.{}", p2 ? 2 : 1), -1) : -1;
                 if (dashCol >= 0) m_dashFireSprite->setColor(gm->colorForIdx(dashCol));
-                if (config::get<bool>("player.switchdashfire", false)) {
-                    int index = p2 ? gm->getPlayerColor() : gm->getPlayerColor2();
-                    m_dashFireSprite->setColor(gm->colorForIdx(index));
-                }
             }
         }
     };
 
-    // Player 2 can use its own icons
+    // Switch Dash Fire has its own toggle, so it has its own hook
+    class $modify(IconicDashFireHook, PlayerObject) {
+        ADD_HOOKS_DELEGATE("player.switchdashfire");
+
+        void update(float dt) override {
+            PlayerObject::update(dt);
+            if (!m_dashFireSprite) return;
+            auto gm = GameManager::get();
+            int index = m_isSecondPlayer ? gm->getPlayerColor() : gm->getPlayerColor2();
+            m_dashFireSprite->setColor(gm->colorForIdx(index));
+        }
+    };
+
+    // Player 2 can use its own icons (only hooked while the Iconic toggle is on)
     class $modify(IconicPlayerHook, PlayerObject) {
+        ADD_HOOKS_DELEGATE("player.iconic");
+
         void updatePlayerFrame(int id) {
             PlayerObject::updatePlayerFrame(p2Id(this, IconType::Cube, id));
             p2After(this, IconType::Cube);
